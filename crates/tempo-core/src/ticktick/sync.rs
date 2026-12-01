@@ -9,7 +9,8 @@ use thiserror::Error;
 use tokio::sync::{oneshot, Mutex as AsyncMutex, Notify};
 
 use crate::db::{
-    Database, DbError, SETTING_TICKTICK_LAST_PULL_AT, SETTING_TICKTICK_LAST_SYNC_ERROR,
+    Database, DbError, SyncedSubtaskMeta, SETTING_TICKTICK_LAST_PULL_AT,
+    SETTING_TICKTICK_LAST_SYNC_ERROR,
 };
 use crate::models::{
     OAuthLoginStartResult, SaveOAuthConfigInput, SyncMode, SyncStatus, TickTickAuthMethod,
@@ -17,8 +18,9 @@ use crate::models::{
     TickTickTask, TimeEntry,
 };
 use crate::ticktick::client::{
-    build_default_http_client, format_ticktick_timestamp, CreateTaskRequest, TaskFilterRequest,
-    TickTickClient, TickTickError, TickTickTaskDto, TICKTICK_API_BASE,
+    build_default_http_client, format_ticktick_timestamp, CreateTaskRequest, MoveTaskItem,
+    TaskFilterRequest, TickTickClient, TickTickError, TickTickTaskDto, UpdateTaskRequest,
+    TICKTICK_API_BASE,
 };
 use crate::ticktick::oauth::{
     build_authorize_url, exchange_authorization_code, format_redirect_uri, generate_oauth_state,
@@ -695,111 +697,259 @@ impl TickTickService {
         }
 
         let settings = self.db.get_settings()?;
-        let effective_mode = entry
-            .sync_mode
-            .as_deref()
-            .map(SyncMode::from_db)
-            .unwrap_or_else(|| resolve_effective_sync_mode(&entry, &settings));
         let cached_inbox_id = self.db.get_inbox_project_id()?;
         let parent_task = match entry.ticktick_parent_task_id.as_deref() {
             Some(pid) => self.db.get_ticktick_task(pid)?,
             None => None,
         };
 
-        // ---------------------------------------------------------------------
-        // Step 1: Create subtask (or fallback list task) if not already created.
-        // ---------------------------------------------------------------------
-        let (subtask_id, subtask_project_id) = if let Some(existing_subtask_id) =
-            entry.ticktick_subtask_id.clone()
-        {
-            let recorded_project = self.db.get_recorded_subtask_project_id(entry_id)?;
-            let project_id = recorded_project.unwrap_or_else(|| {
-                resolve_target_project_id(
-                    &effective_mode,
-                    &entry,
-                    parent_task.as_ref(),
-                    &settings,
-                    cached_inbox_id.as_deref(),
-                )
-            });
-            (existing_subtask_id, project_id)
+        let existing_meta = self.db.get_synced_subtask_meta(entry_id)?;
+        let snapshot_edit_version = existing_meta
+            .as_ref()
+            .map(|m| m.edit_version)
+            .unwrap_or(0);
+        let has_pending_remote_update = existing_meta
+            .as_ref()
+            .is_some_and(|m| m.needs_update);
+
+        let effective_mode = if entry.ticktick_subtask_id.is_some() && !has_pending_remote_update {
+            entry
+                .sync_mode
+                .as_deref()
+                .map(SyncMode::from_db)
+                .unwrap_or_else(|| resolve_effective_sync_mode(&entry, &settings))
         } else {
-            let target_project_id = resolve_target_project_id(
-                &effective_mode,
-                &entry,
-                parent_task.as_ref(),
-                &settings,
-                cached_inbox_id.as_deref(),
-            );
-            let time_zone = settings
-                .ticktick_time_zone
-                .clone()
-                .unwrap_or_else(detect_local_time_zone);
-            let tag_names = self.db.get_tag_names_for_ids(&entry.tag_ids)?;
+            resolve_effective_sync_mode(&entry, &settings)
+        };
 
-            let (title, content) = build_sync_task_title_and_content(
-                &entry,
-                parent_task.as_ref(),
-                ended_at - entry.started_at,
-            );
+        let desired_project_id = resolve_target_project_id(
+            &effective_mode,
+            &entry,
+            parent_task.as_ref(),
+            &settings,
+            cached_inbox_id.as_deref(),
+        );
+        let desired_parent_id = if effective_mode == SyncMode::Subtask {
+            entry.ticktick_parent_task_id.clone()
+        } else {
+            None
+        };
+        let time_zone = settings
+            .ticktick_time_zone
+            .clone()
+            .unwrap_or_else(detect_local_time_zone);
+        let tag_names = self.db.get_tag_names_for_ids(&entry.tag_ids)?;
+        let (title, content) = build_sync_task_title_and_content(
+            &entry,
+            parent_task.as_ref(),
+            ended_at - entry.started_at,
+        );
+        let start_date_str = format_ticktick_timestamp(entry.started_at);
+        let due_date_str = format_ticktick_timestamp(ended_at);
 
-            let parent_id = if effective_mode == SyncMode::Subtask {
-                entry.ticktick_parent_task_id.clone()
+        // ---------------------------------------------------------------------
+        // Step 1: Update/move existing remote task, or create a new one.
+        // ---------------------------------------------------------------------
+        let mut resolved_remote: Option<(String, String, Option<String>, bool)> = None;
+
+        if let Some(existing_subtask_id) = entry.ticktick_subtask_id.clone() {
+            let mut meta = match existing_meta {
+                Some(m) => m,
+                None => {
+                    let recorded_project = self.db.get_recorded_subtask_project_id(entry_id)?;
+                    SyncedSubtaskMeta {
+                        project_id: recorded_project.unwrap_or_else(|| desired_project_id.clone()),
+                        parent_id: desired_parent_id.clone(),
+                        completed: false,
+                        needs_update: false,
+                        edit_version: snapshot_edit_version,
+                    }
+                }
+            };
+
+            if !meta.needs_update {
+                // Retry of an unedited Step 2/3 failure: never recreate or redundantly update.
+                let needs_complete = !meta.completed;
+                resolved_remote = Some((
+                    existing_subtask_id,
+                    meta.project_id,
+                    meta.parent_id,
+                    needs_complete,
+                ));
+            } else if desired_parent_id != meta.parent_id {
+                // TickTick Open API v1 does not reliably re-parent an existing task in-place:
+                // delete the old remote task and recreate it under the new parent/standalone state.
+                if let Err(err) = self
+                    .execute_api(|client| {
+                        let pid = meta.project_id.clone();
+                        let tid = existing_subtask_id.clone();
+                        async move { client.delete_task(&pid, &tid).await }
+                    })
+                    .await
+                {
+                    if !matches!(&err, SyncServiceError::Api(api_err) if api_err.is_not_found()) {
+                        return self.handle_sync_step_error(entry_id, err);
+                    }
+                }
+                entry = self.db.clear_ticktick_subtask_link(entry_id)?;
             } else {
-                None
+                let mut active_project_id = meta.project_id.clone();
+                let mut should_recreate = false;
+
+                // Move project first if folder/list changed.
+                if desired_project_id != active_project_id {
+                    let move_item = MoveTaskItem {
+                        from_project_id: active_project_id.clone(),
+                        to_project_id: desired_project_id.clone(),
+                        task_id: existing_subtask_id.clone(),
+                    };
+                    match self
+                        .execute_api(|client| {
+                            let item = move_item.clone();
+                            async move { client.move_tasks(&[item]).await }
+                        })
+                        .await
+                    {
+                        Ok(()) => {
+                            active_project_id = desired_project_id.clone();
+                            meta.project_id = active_project_id.clone();
+                            self.db.save_synced_subtask_meta(entry_id, &meta)?;
+                        }
+                        Err(SyncServiceError::Api(api_err)) if api_err.is_move_fallback_status() => {
+                            // If the remote task was deleted or TickTick rejected moving a completed
+                            // task, fall back cleanly to delete + recreate in the target project.
+                            if !api_err.is_not_found() {
+                                if let Err(del_err) = self
+                                    .execute_api(|client| {
+                                        let pid = active_project_id.clone();
+                                        let tid = existing_subtask_id.clone();
+                                        async move { client.delete_task(&pid, &tid).await }
+                                    })
+                                    .await
+                                {
+                                    if !matches!(&del_err, SyncServiceError::Api(e) if e.is_not_found())
+                                    {
+                                        return self.handle_sync_step_error(entry_id, del_err);
+                                    }
+                                }
+                            }
+                            entry = self.db.clear_ticktick_subtask_link(entry_id)?;
+                            should_recreate = true;
+                        }
+                        Err(err) => return self.handle_sync_step_error(entry_id, err),
+                    }
+                }
+
+                if !should_recreate {
+                    let update_req = UpdateTaskRequest {
+                        id: existing_subtask_id.clone(),
+                        project_id: active_project_id.clone(),
+                        title: title.clone(),
+                        content: Some(content.clone()),
+                        start_date: Some(start_date_str.clone()),
+                        due_date: Some(due_date_str.clone()),
+                        time_zone: Some(time_zone.clone()),
+                        is_all_day: Some(false),
+                        tags: tag_names.clone(),
+                    };
+
+                    match self
+                        .execute_api(|client| {
+                            let tid = existing_subtask_id.clone();
+                            let payload = update_req.clone();
+                            async move { client.update_task(&tid, &payload).await }
+                        })
+                        .await
+                    {
+                        Ok(updated_dto) => {
+                            if !updated_dto.project_id.trim().is_empty() {
+                                active_project_id = updated_dto.project_id.clone();
+                            }
+                            let needs_complete = !meta.completed || updated_dto.status != 2;
+                            meta.project_id = active_project_id.clone();
+                            meta.needs_update = false;
+                            meta.completed = !needs_complete;
+                            self.db.save_synced_subtask_meta(entry_id, &meta)?;
+                            resolved_remote = Some((
+                                existing_subtask_id,
+                                active_project_id,
+                                meta.parent_id,
+                                needs_complete,
+                            ));
+                        }
+                        Err(SyncServiceError::Api(api_err)) if api_err.is_not_found() => {
+                            // Task was deleted directly in TickTick; recreate cleanly below.
+                            entry = self.db.clear_ticktick_subtask_link(entry_id)?;
+                        }
+                        Err(err) => return self.handle_sync_step_error(entry_id, err),
+                    }
+                }
+            }
+        }
+
+        let (subtask_id, subtask_project_id, subtask_parent_id, needs_complete) =
+            if let Some(remote) = resolved_remote {
+                remote
+            } else {
+                let req = CreateTaskRequest {
+                    title,
+                    project_id: Some(desired_project_id.clone()),
+                    parent_id: desired_parent_id.clone(),
+                    content: Some(content),
+                    start_date: Some(start_date_str),
+                    due_date: Some(due_date_str),
+                    time_zone: Some(time_zone),
+                    is_all_day: Some(false),
+                    tags: tag_names,
+                };
+
+                let created = match self
+                    .execute_api(|client| {
+                        let payload = req.clone();
+                        async move { client.create_task(&payload).await }
+                    })
+                    .await
+                {
+                    Ok(dto) => dto,
+                    Err(err) => return self.handle_sync_step_error(entry_id, err),
+                };
+
+                let actual_project_id = if created.project_id.trim().is_empty() {
+                    desired_project_id
+                } else {
+                    created.project_id.clone()
+                };
+
+                // Commit Step 1 immediately so retries never duplicate the created task.
+                entry = self.db.record_ticktick_subtask_created_with_meta(
+                    entry_id,
+                    &created.id,
+                    effective_mode.as_str(),
+                    SyncedSubtaskMeta {
+                        project_id: actual_project_id.clone(),
+                        parent_id: desired_parent_id.clone(),
+                        completed: false,
+                        needs_update: false,
+                        edit_version: snapshot_edit_version,
+                    },
+                )?;
+                (created.id, actual_project_id, desired_parent_id, true)
             };
 
-            let req = CreateTaskRequest {
-                title,
-                project_id: Some(target_project_id.clone()),
-                parent_id,
-                content: Some(content),
-                start_date: Some(format_ticktick_timestamp(entry.started_at)),
-                due_date: Some(format_ticktick_timestamp(ended_at)),
-                time_zone: Some(time_zone),
-                is_all_day: Some(false),
-                tags: tag_names,
-            };
-
-            let created = match self
+        // ---------------------------------------------------------------------
+        // Step 2: Complete the created / updated subtask or fallback task.
+        // ---------------------------------------------------------------------
+        if needs_complete {
+            if let Err(err) = self
                 .execute_api(|client| {
-                    let payload = req.clone();
-                    async move { client.create_task(&payload).await }
+                    let pid = subtask_project_id.clone();
+                    let tid = subtask_id.clone();
+                    async move { client.complete_task(&pid, &tid).await }
                 })
                 .await
             {
-                Ok(dto) => dto,
-                Err(err) => return self.handle_sync_step_error(entry_id, err),
-            };
-
-            let actual_project_id = if created.project_id.trim().is_empty() {
-                target_project_id
-            } else {
-                created.project_id.clone()
-            };
-
-            // Commit Step 1 immediately so retries never duplicate the created task.
-            entry = self.db.record_ticktick_subtask_created(
-                entry_id,
-                &created.id,
-                effective_mode.as_str(),
-                &actual_project_id,
-            )?;
-            (created.id, actual_project_id)
-        };
-
-        // ---------------------------------------------------------------------
-        // Step 2: Complete the created subtask / fallback task.
-        // ---------------------------------------------------------------------
-        if let Err(err) = self
-            .execute_api(|client| {
-                let pid = subtask_project_id.clone();
-                let tid = subtask_id.clone();
-                async move { client.complete_task(&pid, &tid).await }
-            })
-            .await
-        {
-            return self.handle_sync_step_error(entry_id, err);
+                return self.handle_sync_step_error(entry_id, err);
+            }
         }
 
         // ---------------------------------------------------------------------
@@ -830,7 +980,21 @@ impl TickTickService {
         }
 
         self.record_last_error(None);
-        let synced = self.db.mark_time_entry_synced(entry_id)?;
+        let (synced, has_newer_edits) = self.db.complete_subtask_sync(
+            entry_id,
+            effective_mode.as_str(),
+            SyncedSubtaskMeta {
+                project_id: subtask_project_id,
+                parent_id: subtask_parent_id,
+                completed: true,
+                needs_update: false,
+                edit_version: snapshot_edit_version,
+            },
+            snapshot_edit_version,
+        )?;
+        if has_newer_edits {
+            self.wake_sync_worker();
+        }
         Ok(synced)
     }
 
@@ -1056,12 +1220,25 @@ fn resolve_target_project_id(
             .map(|t| t.project_id.clone())
             .or_else(|| entry.ticktick_project_id.clone())
             .unwrap_or_else(|| inbox_fallback.to_string()),
-        SyncMode::FallbackList => settings
-            .fallback_project_id
-            .clone()
-            .or_else(|| entry.ticktick_project_id.clone())
-            .or_else(|| parent_task.map(|t| t.project_id.clone()))
-            .unwrap_or_else(|| inbox_fallback.to_string()),
+        SyncMode::FallbackList => {
+            if settings.sync_mode == SyncMode::FallbackList {
+                settings
+                    .fallback_project_id
+                    .clone()
+                    .or_else(|| entry.ticktick_project_id.clone())
+                    .or_else(|| parent_task.map(|t| t.project_id.clone()))
+                    .unwrap_or_else(|| inbox_fallback.to_string())
+            } else {
+                // In default Subtask mode, an ad-hoc entry without a linked parent task
+                // should respect the user's explicit project selection first.
+                entry
+                    .ticktick_project_id
+                    .clone()
+                    .or_else(|| settings.fallback_project_id.clone())
+                    .or_else(|| parent_task.map(|t| t.project_id.clone()))
+                    .unwrap_or_else(|| inbox_fallback.to_string())
+            }
+        }
     }
 }
 
@@ -1667,5 +1844,313 @@ mod tests {
             SyncStatus::Synced
         );
         worker.shutdown();
+    }
+
+    #[tokio::test]
+    async fn editing_synced_entry_moves_project_updates_fields_and_clears_tags_without_duplicating() {
+        let create_calls = Arc::new(AtomicUsize::new(0));
+        let move_calls = Arc::new(AtomicUsize::new(0));
+        let update_calls = Arc::new(AtomicUsize::new(0));
+
+        let create_cnt = Arc::clone(&create_calls);
+        let move_cnt = Arc::clone(&move_calls);
+        let update_cnt = Arc::clone(&update_calls);
+
+        let (base_url, recorded) = spawn_mock_server(move |req| match (req.method.as_str(), req.path.as_str()) {
+            ("GET", "/open/v1/project") => (200, "[]".into()),
+            ("POST", "/open/v1/task") => {
+                create_cnt.fetch_add(1, Ordering::SeqCst);
+                let body: serde_json::Value = serde_json::from_str(&req.body).unwrap();
+                assert_eq!(body["projectId"], "proj-a");
+                assert_eq!(body["title"], "Ad-hoc work");
+                assert_eq!(body["tags"], serde_json::json!(["alpha"]));
+                (
+                    200,
+                    r#"{"id":"remote-1","projectId":"proj-a","title":"Ad-hoc work","status":0}"#.into(),
+                )
+            }
+            ("POST", "/open/v1/project/proj-a/task/remote-1/complete") => (200, "".into()),
+            ("POST", "/open/v1/task/move") => {
+                move_cnt.fetch_add(1, Ordering::SeqCst);
+                let body: serde_json::Value = serde_json::from_str(&req.body).unwrap();
+                assert_eq!(body[0]["fromProjectId"], "proj-a");
+                assert_eq!(body[0]["toProjectId"], "proj-b");
+                assert_eq!(body[0]["taskId"], "remote-1");
+                (200, "[]".into())
+            }
+            ("POST", "/open/v1/task/remote-1") => {
+                update_cnt.fetch_add(1, Ordering::SeqCst);
+                let body: serde_json::Value = serde_json::from_str(&req.body).unwrap();
+                assert_eq!(body["id"], "remote-1");
+                assert_eq!(body["projectId"], "proj-b");
+                (
+                    200,
+                    format!(
+                        r#"{{"id":"remote-1","projectId":"proj-b","title":{},"status":2}}"#,
+                        serde_json::to_string(body["title"].as_str().unwrap()).unwrap()
+                    ),
+                )
+            }
+            _ => (404, "{}".into()),
+        })
+        .await;
+
+        let (db, _store, service) = make_service(&base_url);
+        service.connect_personal_token("tok").await.unwrap();
+
+        // Even with fallback_project_id configured in Subtask mode, an ad-hoc entry's explicit
+        // project selection must be respected.
+        let mut settings = AppSettings::default();
+        settings.sync_mode = SyncMode::Subtask;
+        settings.fallback_project_id = Some("proj-fallback".into());
+        db.update_settings(&settings).unwrap();
+
+        let tag_a = db.upsert_tag("alpha", "local", None).unwrap();
+        let tag_b = db.upsert_tag("beta", "ticktick", None).unwrap();
+
+        let entry = db
+            .create_time_entry(CreateTimeEntryInput {
+                description: "Ad-hoc work".into(),
+                started_at: 1_700_000_000_000,
+                ended_at: 1_700_000_600_000,
+                ticktick_project_id: Some("proj-a".into()),
+                ticktick_parent_task_id: None,
+                tag_ids: vec![tag_a.id.clone()],
+                complete_parent_task: false,
+            })
+            .unwrap();
+
+        service.enqueue_entry_sync(&entry.id).unwrap();
+        let synced1 = service.sync_single_entry(&entry.id).await.unwrap();
+        assert_eq!(synced1.sync_status, SyncStatus::Synced);
+        assert_eq!(create_calls.load(Ordering::SeqCst), 1);
+
+        // Edit folder, title, end time, and tags after sync -> automatically transitions to Pending.
+        let edited = db
+            .update_time_entry(
+                &entry.id,
+                crate::models::UpdateTimeEntryInput {
+                    description: Some("Renamed work".into()),
+                    ended_at: Some(1_700_001_200_000),
+                    ticktick_project_id: Some(Some("proj-b".into())),
+                    tag_ids: Some(vec![tag_b.id.clone()]),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(edited.sync_status, SyncStatus::Pending);
+
+        let batch = service.process_sync_queue(false).await.unwrap();
+        assert_eq!(batch.synced, 1);
+        assert_eq!(create_calls.load(Ordering::SeqCst), 1); // No duplicate task created
+        assert_eq!(move_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(update_calls.load(Ordering::SeqCst), 1);
+
+        // Edit again to clear tags completely -> sends `"tags": []` without calling move again.
+        let cleared = db
+            .update_time_entry(
+                &entry.id,
+                crate::models::UpdateTimeEntryInput {
+                    tag_ids: Some(vec![]),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(cleared.sync_status, SyncStatus::Pending);
+
+        let batch2 = service.process_sync_queue(false).await.unwrap();
+        assert_eq!(batch2.synced, 1);
+        assert_eq!(move_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(update_calls.load(Ordering::SeqCst), 2);
+
+        let reqs = recorded.lock().unwrap();
+        let updates: Vec<&RecordedRequest> = reqs
+            .iter()
+            .filter(|r| r.method == "POST" && r.path == "/open/v1/task/remote-1")
+            .collect();
+        assert_eq!(updates.len(), 2);
+        let first_body: serde_json::Value = serde_json::from_str(&updates[0].body).unwrap();
+        assert_eq!(first_body["title"], "Renamed work");
+        assert_eq!(first_body["tags"], serde_json::json!(["beta"]));
+        let second_body: serde_json::Value = serde_json::from_str(&updates[1].body).unwrap();
+        assert_eq!(second_body["tags"], serde_json::json!([]));
+    }
+
+    #[tokio::test]
+    async fn editing_synced_entry_parent_task_recreates_remote_task_cleanly() {
+        let delete_calls = Arc::new(AtomicUsize::new(0));
+        let create_calls = Arc::new(AtomicUsize::new(0));
+
+        let del_cnt = Arc::clone(&delete_calls);
+        let cre_cnt = Arc::clone(&create_calls);
+
+        let (base_url, _recorded) = spawn_mock_server(move |req| match (req.method.as_str(), req.path.as_str()) {
+            ("GET", "/open/v1/project") => (200, "[]".into()),
+            ("POST", "/open/v1/task") => {
+                let n = cre_cnt.fetch_add(1, Ordering::SeqCst);
+                let body: serde_json::Value = serde_json::from_str(&req.body).unwrap();
+                if n == 0 {
+                    assert!(body.get("parentId").is_none());
+                    assert_eq!(body["projectId"], "proj-a");
+                    (
+                        200,
+                        r#"{"id":"standalone-1","projectId":"proj-a","title":"Standalone","status":0}"#.into(),
+                    )
+                } else {
+                    assert_eq!(body["parentId"], "parent-99");
+                    assert_eq!(body["projectId"], "proj-b");
+                    assert_eq!(body["title"], "[Parent Task] 수행");
+                    (
+                        200,
+                        r#"{"id":"subtask-2","projectId":"proj-b","parentId":"parent-99","title":"[Parent Task] 수행","status":0}"#.into(),
+                    )
+                }
+            }
+            ("POST", "/open/v1/project/proj-a/task/standalone-1/complete") => (200, "".into()),
+            ("DELETE", "/open/v1/project/proj-a/task/standalone-1") => {
+                del_cnt.fetch_add(1, Ordering::SeqCst);
+                (200, "".into())
+            }
+            ("POST", "/open/v1/project/proj-b/task/subtask-2/complete") => (200, "".into()),
+            _ => (404, "{}".into()),
+        })
+        .await;
+
+        let (db, _store, service) = make_service(&base_url);
+        service.connect_personal_token("tok").await.unwrap();
+
+        db.upsert_ticktick_project(&TickTickProject {
+            id: "proj-b".into(),
+            name: "Project B".into(),
+            color: None,
+            sort_order: 1,
+            is_inbox: false,
+            closed: false,
+            synced_at: 100,
+        })
+        .unwrap();
+        db.upsert_ticktick_task(&TickTickTask {
+            id: "parent-99".into(),
+            project_id: "proj-b".into(),
+            parent_id: None,
+            title: "Parent Task".into(),
+            content: None,
+            tags: vec![],
+            status: 0,
+            start_date: None,
+            due_date: None,
+            synced_at: 100,
+        })
+        .unwrap();
+
+        let entry = db
+            .create_time_entry(CreateTimeEntryInput {
+                description: "Standalone".into(),
+                started_at: 1_700_000_000_000,
+                ended_at: 1_700_000_300_000,
+                ticktick_project_id: Some("proj-a".into()),
+                ticktick_parent_task_id: None,
+                tag_ids: vec![],
+                complete_parent_task: false,
+            })
+            .unwrap();
+
+        service.enqueue_entry_sync(&entry.id).unwrap();
+        let synced1 = service.sync_single_entry(&entry.id).await.unwrap();
+        assert_eq!(synced1.ticktick_subtask_id.as_deref(), Some("standalone-1"));
+
+        // Link to parent-99 in proj-b -> deletes standalone-1 and creates subtask-2 under parent-99.
+        let edited = db
+            .update_time_entry(
+                &entry.id,
+                crate::models::UpdateTimeEntryInput {
+                    ticktick_project_id: Some(Some("proj-b".into())),
+                    ticktick_parent_task_id: Some(Some("parent-99".into())),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(edited.sync_status, SyncStatus::Pending);
+
+        let synced2 = service.sync_single_entry(&entry.id).await.unwrap();
+        assert_eq!(synced2.sync_status, SyncStatus::Synced);
+        assert_eq!(synced2.ticktick_subtask_id.as_deref(), Some("subtask-2"));
+        assert_eq!(synced2.sync_mode.as_deref(), Some("subtask"));
+        assert_eq!(delete_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(create_calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn editing_legacy_synced_entry_without_meta_infers_old_project_and_updates() {
+        let move_calls = Arc::new(AtomicUsize::new(0));
+        let update_calls = Arc::new(AtomicUsize::new(0));
+        let move_cnt = Arc::clone(&move_calls);
+        let update_cnt = Arc::clone(&update_calls);
+
+        let (base_url, _recorded) = spawn_mock_server(move |req| match (req.method.as_str(), req.path.as_str()) {
+            ("GET", "/open/v1/project") => (200, "[]".into()),
+            ("POST", "/open/v1/task/move") => {
+                move_cnt.fetch_add(1, Ordering::SeqCst);
+                let body: serde_json::Value = serde_json::from_str(&req.body).unwrap();
+                assert_eq!(body[0]["fromProjectId"], "proj-old");
+                assert_eq!(body[0]["toProjectId"], "proj-new");
+                assert_eq!(body[0]["taskId"], "legacy-sub-1");
+                (200, "[]".into())
+            }
+            ("POST", "/open/v1/task/legacy-sub-1") => {
+                update_cnt.fetch_add(1, Ordering::SeqCst);
+                (
+                    200,
+                    r#"{"id":"legacy-sub-1","projectId":"proj-new","title":"After edit","status":2}"#.into(),
+                )
+            }
+            _ => (404, "{}".into()),
+        })
+        .await;
+
+        let (db, _store, service) = make_service(&base_url);
+        service.connect_personal_token("tok").await.unwrap();
+
+        // Simulate a legacy already-synced entry with no ticktick_subtask_meta saved.
+        let entry = db
+            .create_time_entry(CreateTimeEntryInput {
+                description: "Before edit".into(),
+                started_at: 1_700_000_000_000,
+                ended_at: 1_700_000_300_000,
+                ticktick_project_id: Some("proj-old".into()),
+                ticktick_parent_task_id: None,
+                tag_ids: vec![],
+                complete_parent_task: false,
+            })
+            .unwrap();
+        db.record_ticktick_subtask_created(&entry.id, "legacy-sub-1", "fallback_list", "proj-old")
+            .unwrap();
+        db.mark_time_entry_synced(&entry.id).unwrap();
+        // Wipe both settings keys to mimic pre-fix DB state where mark_time_entry_synced deleted them.
+        db.delete_setting_raw(&format!("ticktick_subtask_meta:{}", entry.id))
+            .unwrap();
+        db.delete_setting_raw(&format!("ticktick_subtask_project:{}", entry.id))
+            .unwrap();
+
+        let edited = db
+            .update_time_entry(
+                &entry.id,
+                crate::models::UpdateTimeEntryInput {
+                    description: Some("After edit".into()),
+                    ticktick_project_id: Some(Some("proj-new".into())),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(edited.sync_status, SyncStatus::Pending);
+
+        let synced = service.sync_single_entry(&entry.id).await.unwrap();
+        assert_eq!(synced.sync_status, SyncStatus::Synced);
+        assert_eq!(move_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(update_calls.load(Ordering::SeqCst), 1);
     }
 }

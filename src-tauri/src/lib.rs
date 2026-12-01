@@ -15,9 +15,9 @@ use tempo_core::{
     CreateTimeEntryInput, CredentialManager, Database, DiscoverableApp, IdleDetector,
     IdleResolutionInput, IdleResolutionResult, IdleReturnPrompt, OAuthLoginStartResult,
     ParsedQuickEntry, PresenceOverride, SaveOAuthConfigInput, ShortcutStatus, StartTimerInput,
-    SyncWorkerHandle, Tag, TickTickConnectionStatus, TickTickProject, TickTickPullResult,
-    TickTickService, TickTickSyncBatchResult, TickTickTask, TimeEntry, UpdateTimeEntryInput,
-    DEFAULT_SYNC_WORKER_INTERVAL_SECS,
+    SyncStatus, SyncWorkerHandle, Tag, TickTickConnectionStatus, TickTickProject,
+    TickTickPullResult, TickTickService, TickTickSyncBatchResult, TickTickTask, TimeEntry,
+    UpdateTimeEntryInput, DEFAULT_SYNC_WORKER_INTERVAL_SECS,
 };
 
 use crate::shortcuts::ShortcutManager;
@@ -231,12 +231,8 @@ fn update_time_entry(
     id: String,
     input: UpdateTimeEntryInput,
 ) -> Result<Option<TimeEntry>, String> {
-    let was_running = state
-        .db
-        .get_time_entry(&id)
-        .ok()
-        .flatten()
-        .is_some_and(|entry| entry.ended_at.is_none());
+    let prev = state.db.get_time_entry(&id).ok().flatten();
+    let was_running = prev.as_ref().is_some_and(|entry| entry.ended_at.is_none());
 
     let updated = state
         .db
@@ -246,6 +242,9 @@ fn update_time_entry(
     let is_still_running = updated
         .as_ref()
         .is_some_and(|entry| entry.ended_at.is_none());
+    let queued_for_ticktick = updated
+        .as_ref()
+        .is_some_and(|entry| entry.ended_at.is_some() && entry.sync_status == SyncStatus::Pending);
 
     sync_tray_from_db(&app, &state);
     if was_running || is_still_running {
@@ -254,6 +253,10 @@ fn update_time_entry(
     }
     if updated.is_some() {
         let _ = app.emit(EVENT_ENTRIES_CHANGED, ());
+    }
+    if queued_for_ticktick {
+        state.ticktick.wake_sync_worker();
+        let _ = app.emit(EVENT_TICKTICK_CHANGED, ());
     }
     Ok(updated)
 }

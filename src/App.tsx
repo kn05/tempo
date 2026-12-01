@@ -310,8 +310,19 @@ export default function App() {
   }
 
   async function handleUpdateEntry(id: string, input: UpdateTimeEntryInput) {
-    await updateTimeEntry(id, input);
+    const prev =
+      entries.find((e) => e.id === id) ?? timelineEntries.find((e) => e.id === id) ?? null;
+    const updated = await updateTimeEntry(id, input);
     await refresh();
+    if (
+      prev?.syncStatus === "synced" &&
+      updated?.syncStatus === "pending" &&
+      updated.endedAt !== null
+    ) {
+      showToast(
+        ticktickStatus?.connected ? "TickTick 수정사항 반영 중..." : "TickTick 수정 대기 큐 저장됨",
+      );
+    }
   }
 
   async function handleCreateEntry(input: CreateTimeEntryInput): Promise<TimeEntry> {

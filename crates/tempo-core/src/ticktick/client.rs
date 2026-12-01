@@ -33,6 +33,16 @@ impl TickTickError {
         matches!(self, Self::Api { status: 404, .. })
     }
 
+    pub fn is_move_fallback_status(&self) -> bool {
+        matches!(
+            self,
+            Self::Api {
+                status: 400 | 404 | 405 | 422,
+                ..
+            }
+        )
+    }
+
     pub fn is_retryable(&self) -> bool {
         match self {
             Self::Http(_) => true,
@@ -155,6 +165,34 @@ pub struct CreateTaskRequest {
     pub is_all_day: Option<bool>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateTaskRequest {
+    pub id: String,
+    pub project_id: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_all_day: Option<bool>,
+    /// Always serialize `tags` (including `[]`) so removing all tags locally clears them remotely.
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveTaskItem {
+    pub from_project_id: String,
+    pub to_project_id: String,
+    pub task_id: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -295,6 +333,40 @@ impl TickTickClient {
         Self::decode_json(resp).await
     }
 
+    pub async fn update_task(
+        &self,
+        task_id: &str,
+        payload: &UpdateTaskRequest,
+    ) -> Result<TickTickTaskDto, TickTickError> {
+        let resp = self
+            .http
+            .post(format!("{}/task/{task_id}", self.base_url))
+            .bearer_auth(&self.access_token)
+            .json(payload)
+            .send()
+            .await?;
+        Self::decode_json(resp).await
+    }
+
+    pub async fn move_tasks(&self, items: &[MoveTaskItem]) -> Result<(), TickTickError> {
+        let resp = self
+            .http
+            .post(format!("{}/task/move", self.base_url))
+            .bearer_auth(&self.access_token)
+            .json(items)
+            .send()
+            .await?;
+        let status = resp.status();
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(TickTickError::Api {
+                status: status.as_u16(),
+                body,
+            });
+        }
+        Ok(())
+    }
+
     pub async fn complete_task(
         &self,
         project_id: &str,
@@ -412,5 +484,34 @@ mod tests {
                 .unwrap();
         assert_eq!(tag.name, "dev");
         assert_eq!(tag.label.as_deref(), Some("Dev"));
+    }
+
+    #[test]
+    fn serializes_update_and_move_requests_preserving_empty_tags() {
+        let update = UpdateTaskRequest {
+            id: "task-1".into(),
+            project_id: "proj-2".into(),
+            title: "Updated title".into(),
+            content: Some("Logged by tempo (00:30:00)".into()),
+            start_date: Some("2026-11-24T09:00:00+0000".into()),
+            due_date: Some("2026-11-24T09:30:00+0000".into()),
+            time_zone: Some("Asia/Seoul".into()),
+            is_all_day: Some(false),
+            tags: vec![],
+        };
+        let value = serde_json::to_value(&update).unwrap();
+        assert_eq!(value["id"], "task-1");
+        assert_eq!(value["projectId"], "proj-2");
+        assert_eq!(value["tags"], serde_json::json!([]));
+
+        let move_item = MoveTaskItem {
+            from_project_id: "proj-1".into(),
+            to_project_id: "proj-2".into(),
+            task_id: "task-1".into(),
+        };
+        let move_val = serde_json::to_value(&move_item).unwrap();
+        assert_eq!(move_val["fromProjectId"], "proj-1");
+        assert_eq!(move_val["toProjectId"], "proj-2");
+        assert_eq!(move_val["taskId"], "task-1");
     }
 }

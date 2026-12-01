@@ -1,5 +1,7 @@
 import { Check, Plus, Search, Tag as TagIcon, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useFloatingPopover } from "../lib/useFloatingPopover";
 import type { Tag } from "../types";
 
 const TAG_COLOR_SWATCHES = [
@@ -43,7 +45,18 @@ export function TagPicker({
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const popoverLayout = useFloatingPopover({
+    open,
+    triggerRef,
+    popoverRef,
+    preferredWidth: 272,
+    preferredMaxHeight: 340,
+    align,
+  });
 
   const selectedSet = useMemo(() => new Set(selectedTagIds), [selectedTagIds]);
 
@@ -60,15 +73,23 @@ export function TagPicker({
 
   useEffect(() => {
     if (!open) return;
-    inputRef.current?.focus();
+    const rafId = window.requestAnimationFrame(() => {
+      inputRef.current?.focus();
+    });
 
     function handleClickOutside(event: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setOpen(false);
+      const target = event.target as Node;
+      if (
+        containerRef.current?.contains(target) ||
+        popoverRef.current?.contains(target)
+      ) {
+        return;
       }
+      setOpen(false);
     }
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
+        event.stopPropagation();
         setOpen(false);
       }
     }
@@ -76,6 +97,7 @@ export function TagPicker({
     document.addEventListener("mousedown", handleClickOutside);
     document.addEventListener("keydown", handleKeyDown);
     return () => {
+      window.cancelAnimationFrame(rafId);
       document.removeEventListener("mousedown", handleClickOutside);
       document.removeEventListener("keydown", handleKeyDown);
     };
@@ -106,6 +128,7 @@ export function TagPicker({
   return (
     <div ref={containerRef} className="relative">
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
         title={selectedTagIds.length > 0 ? `태그 ${selectedTagIds.length}` : "태그"}
@@ -125,127 +148,139 @@ export function TagPicker({
         )}
       </button>
 
-      {open && (
-        <div
-          className={`absolute top-full z-40 mt-1.5 w-60 overflow-hidden rounded-xl border border-white/[0.1] bg-[#14141a]/98 shadow-2xl shadow-black/70 backdrop-blur-xl ${
-            align === "right" ? "right-0" : "left-0"
-          }`}
-        >
-          <div className="flex items-center gap-2 border-b border-white/[0.07] px-2.5 py-2">
-            <Search className="h-3.5 w-3.5 text-zinc-500" />
-            <input
-              ref={inputRef}
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && canCreateNew) {
-                  e.preventDefault();
-                  void handleCreate();
-                }
-              }}
-              placeholder="태그 검색 · 추가..."
-              className="w-full bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery("")}
-                className="text-zinc-500 hover:text-zinc-300"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            )}
-          </div>
+      {open &&
+        popoverLayout &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            style={{
+              top: popoverLayout.top,
+              bottom: popoverLayout.bottom,
+              left: popoverLayout.left,
+              maxHeight: popoverLayout.maxHeight,
+            }}
+            className="fixed z-[70] flex w-[272px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-xl border border-white/[0.12] bg-[#14141a]/98 shadow-2xl shadow-black/80 backdrop-blur-xl"
+          >
+            <div className="flex shrink-0 items-center gap-2 border-b border-white/[0.07] px-3 py-2">
+              <Search className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+              <input
+                ref={inputRef}
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    if (canCreateNew) {
+                      void handleCreate();
+                    } else if (filtered.length === 1) {
+                      toggleTag(filtered[0].id);
+                    }
+                  }
+                }}
+                placeholder="태그 검색 · 추가..."
+                className="min-w-0 flex-1 bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  className="shrink-0 text-zinc-500 hover:text-zinc-300"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
 
-          <div className="max-h-60 overflow-y-auto p-1">
-            {canCreateNew && (
-              <button
-                type="button"
-                disabled={creating}
-                onClick={() => void handleCreate()}
-                className="mb-1 flex w-full items-center justify-between gap-2 rounded-lg bg-indigo-500/15 px-2.5 py-1.5 text-left text-xs font-medium text-indigo-300 transition-colors hover:bg-indigo-500/25 disabled:opacity-50"
-              >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <Plus className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">#{trimmedQuery}</span>
-                </span>
-                <span className="shrink-0 text-[10px] text-indigo-300/70">Enter</span>
-              </button>
-            )}
+            <div className="min-h-0 flex-1 overflow-y-auto p-1">
+              {canCreateNew && (
+                <button
+                  type="button"
+                  disabled={creating}
+                  onClick={() => void handleCreate()}
+                  className="mb-1 flex w-full items-center justify-between gap-2 rounded-lg bg-indigo-500/15 px-2.5 py-1.5 text-left text-xs font-medium text-indigo-300 transition-colors hover:bg-indigo-500/25 disabled:opacity-50"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <Plus className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">#{trimmedQuery}</span>
+                  </span>
+                  <span className="shrink-0 text-[10px] text-indigo-300/70">Enter</span>
+                </button>
+              )}
 
-            {filtered.length === 0 && !canCreateNew ? (
-              <div className="px-2.5 py-4 text-center text-xs text-zinc-500">태그 없음</div>
-            ) : (
-              filtered.map((tag) => {
-                const checked = selectedSet.has(tag.id);
-                return (
-                  <div
-                    key={tag.id}
-                    className={`group flex items-center justify-between rounded-lg px-2 py-1.5 text-xs transition-colors ${
-                      checked
-                        ? "bg-indigo-500/15 text-indigo-200"
-                        : "text-zinc-200 hover:bg-white/[0.05]"
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => toggleTag(tag.id)}
-                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+              {filtered.length === 0 && !canCreateNew ? (
+                <div className="px-2.5 py-4 text-center text-xs text-zinc-500">태그 없음</div>
+              ) : (
+                filtered.map((tag) => {
+                  const checked = selectedSet.has(tag.id);
+                  return (
+                    <div
+                      key={tag.id}
+                      className={`group flex items-center justify-between rounded-lg px-2 py-1.5 text-xs transition-colors ${
+                        checked
+                          ? "bg-indigo-500/15 text-indigo-200"
+                          : "text-zinc-200 hover:bg-white/[0.05]"
+                      }`}
                     >
-                      <span
-                        className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
-                          checked
-                            ? "border-indigo-400 bg-indigo-500 text-white"
-                            : "border-zinc-700 bg-zinc-950"
-                        }`}
-                      >
-                        {checked && <Check className="h-2.5 w-2.5" />}
-                      </span>
-                      <span
-                        className="h-1.5 w-1.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: tag.color ?? "#6366f1" }}
-                      />
-                      <span className="truncate">#{tag.name}</span>
-                      {tag.source === "ticktick" && (
-                        <span className="text-[9px] font-medium text-zinc-500">TT</span>
-                      )}
-                    </button>
-
-                    {onDeleteTag && tag.source !== "ticktick" && (
                       <button
                         type="button"
-                        title="삭제"
-                        onClick={() => {
-                          if (checked) {
-                            onChange(selectedTagIds.filter((tid) => tid !== tag.id));
-                          }
-                          void onDeleteTag(tag.id);
-                        }}
-                        className="ml-1 rounded p-1 text-zinc-500 opacity-0 transition-opacity hover:bg-rose-500/15 hover:text-rose-400 group-hover:opacity-100"
+                        onClick={() => toggleTag(tag.id)}
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <span
+                          className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
+                            checked
+                              ? "border-indigo-400 bg-indigo-500 text-white"
+                              : "border-zinc-700 bg-zinc-950"
+                          }`}
+                        >
+                          {checked && <Check className="h-2.5 w-2.5" />}
+                        </span>
+                        <span
+                          className="h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: tag.color ?? "#6366f1" }}
+                        />
+                        <span className="truncate">#{tag.name}</span>
+                        {tag.source === "ticktick" && (
+                          <span className="shrink-0 text-[9px] font-medium text-zinc-500">TT</span>
+                        )}
                       </button>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
 
-          {selectedTagIds.length > 0 && (
-            <div className="border-t border-white/[0.07] px-2.5 py-1.5 text-right">
-              <button
-                type="button"
-                onClick={() => onChange([])}
-                className="text-[11px] text-zinc-400 transition-colors hover:text-zinc-200"
-              >
-                초기화
-              </button>
+                      {onDeleteTag && tag.source !== "ticktick" && (
+                        <button
+                          type="button"
+                          title="삭제"
+                          onClick={() => {
+                            if (checked) {
+                              onChange(selectedTagIds.filter((tid) => tid !== tag.id));
+                            }
+                            void onDeleteTag(tag.id);
+                          }}
+                          className="ml-1 shrink-0 rounded p-1 text-zinc-500 opacity-0 transition-opacity hover:bg-rose-500/15 hover:text-rose-400 group-hover:opacity-100"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })
+              )}
             </div>
-          )}
-        </div>
-      )}
+
+            {selectedTagIds.length > 0 && (
+              <div className="shrink-0 border-t border-white/[0.07] px-2.5 py-1.5 text-right">
+                <button
+                  type="button"
+                  onClick={() => onChange([])}
+                  className="text-[11px] text-zinc-400 transition-colors hover:text-zinc-200"
+                >
+                  초기화
+                </button>
+              </div>
+            )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

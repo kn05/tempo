@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::de::DeserializeOwned;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -65,6 +65,23 @@ const SETTING_TICKTICK_OAUTH_REDIRECT_PORT: &str = "ticktick_oauth_redirect_port
 pub const SETTING_TICKTICK_LAST_PULL_AT: &str = "ticktick_last_pull_at";
 pub const SETTING_TICKTICK_LAST_SYNC_ERROR: &str = "ticktick_last_sync_error";
 const SETTING_SUBTASK_PROJECT_PREFIX: &str = "ticktick_subtask_project:";
+const SETTING_SUBTASK_META_PREFIX: &str = "ticktick_subtask_meta:";
+
+/// Persistent remote metadata for a TickTick task created from a local `time_entries` row.
+/// Enables in-place updates, project moves, parent re-linking, and race-free concurrent edits.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncedSubtaskMeta {
+    pub project_id: String,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    #[serde(default)]
+    pub completed: bool,
+    #[serde(default)]
+    pub needs_update: bool,
+    #[serde(default)]
+    pub edit_version: u64,
+}
 
 impl Database {
     pub fn open(path: impl AsRef<Path>) -> DbResult<Self> {
@@ -575,7 +592,9 @@ impl Database {
             return Ok(None);
         };
 
-        let description = input.description.unwrap_or(existing.description);
+        let description = input
+            .description
+            .unwrap_or_else(|| existing.description.clone());
         let started_at = input.started_at.unwrap_or(existing.started_at);
         let ended_at = match input.ended_at {
             Some(ts) => Some(ts),
@@ -591,37 +610,95 @@ impl Database {
 
         let ticktick_project_id = match input.ticktick_project_id {
             Some(v) => v,
-            None => existing.ticktick_project_id,
+            None => existing.ticktick_project_id.clone(),
         };
         let ticktick_parent_task_id = match input.ticktick_parent_task_id {
             Some(v) => v,
-            None => existing.ticktick_parent_task_id,
+            None => existing.ticktick_parent_task_id.clone(),
         };
         let complete_parent_task = input
             .complete_parent_task
             .unwrap_or(existing.complete_parent_task);
 
-        tx.execute(
-            "UPDATE time_entries
-             SET description = ?1,
-                 started_at = ?2,
-                 ended_at = ?3,
-                 ticktick_project_id = ?4,
-                 ticktick_parent_task_id = ?5,
-                 complete_parent_task = ?6,
-                 updated_at = ?7
-             WHERE id = ?8",
-            params![
-                description,
-                started_at,
-                ended_at,
-                ticktick_project_id,
-                ticktick_parent_task_id,
-                i32::from(complete_parent_task),
-                now,
-                id,
-            ],
-        )?;
+        let tags_changed = match input.tag_ids.as_ref() {
+            Some(next_tags) => {
+                let prev_set: HashSet<&str> =
+                    existing.tag_ids.iter().map(String::as_str).collect();
+                let next_set: HashSet<&str> = next_tags.iter().map(String::as_str).collect();
+                prev_set != next_set
+            }
+            None => false,
+        };
+
+        let ticktick_fields_changed = description != existing.description
+            || started_at != existing.started_at
+            || ended_at != existing.ended_at
+            || ticktick_project_id != existing.ticktick_project_id
+            || ticktick_parent_task_id != existing.ticktick_parent_task_id
+            || complete_parent_task != existing.complete_parent_task
+            || tags_changed;
+
+        let should_requeue_remote = ended_at.is_some()
+            && ticktick_fields_changed
+            && (existing.ticktick_subtask_id.is_some()
+                || existing.sync_status == SyncStatus::Synced);
+
+        if should_requeue_remote {
+            if existing.ticktick_subtask_id.is_some() {
+                let mut meta = Self::get_synced_subtask_meta_in_conn(&tx, id)?
+                    .unwrap_or_else(|| Self::infer_legacy_subtask_meta_in_conn(&tx, &existing));
+                meta.needs_update = true;
+                meta.edit_version = meta.edit_version.saturating_add(1);
+                Self::save_synced_subtask_meta_in_conn(&tx, id, &meta, now)?;
+            }
+
+            tx.execute(
+                "UPDATE time_entries
+                 SET description = ?1,
+                     started_at = ?2,
+                     ended_at = ?3,
+                     ticktick_project_id = ?4,
+                     ticktick_parent_task_id = ?5,
+                     complete_parent_task = ?6,
+                     sync_status = 'pending',
+                     sync_error = NULL,
+                     retry_count = 0,
+                     updated_at = ?7
+                 WHERE id = ?8",
+                params![
+                    description,
+                    started_at,
+                    ended_at,
+                    ticktick_project_id,
+                    ticktick_parent_task_id,
+                    i32::from(complete_parent_task),
+                    now,
+                    id,
+                ],
+            )?;
+        } else {
+            tx.execute(
+                "UPDATE time_entries
+                 SET description = ?1,
+                     started_at = ?2,
+                     ended_at = ?3,
+                     ticktick_project_id = ?4,
+                     ticktick_parent_task_id = ?5,
+                     complete_parent_task = ?6,
+                     updated_at = ?7
+                 WHERE id = ?8",
+                params![
+                    description,
+                    started_at,
+                    ended_at,
+                    ticktick_project_id,
+                    ticktick_parent_task_id,
+                    i32::from(complete_parent_task),
+                    now,
+                    id,
+                ],
+            )?;
+        }
 
         if let Some(tag_ids) = input.tag_ids {
             tx.execute(
@@ -637,8 +714,18 @@ impl Database {
     }
 
     pub fn delete_time_entry(&self, id: &str) -> DbResult<bool> {
-        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
-        let affected = conn.execute("DELETE FROM time_entries WHERE id = ?1", params![id])?;
+        let mut conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let tx = conn.transaction()?;
+        let affected = tx.execute("DELETE FROM time_entries WHERE id = ?1", params![id])?;
+        if affected > 0 {
+            let project_key = format!("{SETTING_SUBTASK_PROJECT_PREFIX}{id}");
+            let meta_key = format!("{SETTING_SUBTASK_META_PREFIX}{id}");
+            tx.execute(
+                "DELETE FROM settings WHERE key IN (?1, ?2)",
+                params![project_key, meta_key],
+            )?;
+        }
+        tx.commit()?;
         Ok(affected > 0)
     }
 
@@ -1482,9 +1569,41 @@ impl Database {
         sync_mode: &str,
         created_project_id: &str,
     ) -> DbResult<TimeEntry> {
+        self.record_ticktick_subtask_created_with_meta(
+            entry_id,
+            subtask_id,
+            sync_mode,
+            SyncedSubtaskMeta {
+                project_id: created_project_id.to_string(),
+                parent_id: None,
+                completed: false,
+                needs_update: false,
+                edit_version: 0,
+            },
+        )
+    }
+
+    /// Commits Step 1 creation metadata together with persistent `SyncedSubtaskMeta`
+    /// so later edits can update, move, or re-link the remote TickTick task cleanly.
+    pub fn record_ticktick_subtask_created_with_meta(
+        &self,
+        entry_id: &str,
+        subtask_id: &str,
+        sync_mode: &str,
+        meta: SyncedSubtaskMeta,
+    ) -> DbResult<TimeEntry> {
         let now = Utc::now().timestamp_millis();
         let mut conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
         let tx = conn.transaction()?;
+
+        // Preserve any concurrent user edit_version bump that landed while create_task was in flight.
+        let mut persisted_meta = meta;
+        if let Some(current_meta) = Self::get_synced_subtask_meta_in_conn(&tx, entry_id)? {
+            if current_meta.edit_version > persisted_meta.edit_version {
+                persisted_meta.edit_version = current_meta.edit_version;
+                persisted_meta.needs_update = true;
+            }
+        }
 
         tx.execute(
             "UPDATE time_entries
@@ -1495,13 +1614,7 @@ impl Database {
             params![subtask_id, sync_mode, now, entry_id],
         )?;
 
-        let project_key = format!("{SETTING_SUBTASK_PROJECT_PREFIX}{entry_id}");
-        Self::upsert_setting_row(
-            &tx,
-            &project_key,
-            &serde_json::to_string(created_project_id)?,
-            now,
-        )?;
+        Self::save_synced_subtask_meta_in_conn(&tx, entry_id, &persisted_meta, now)?;
 
         let updated = Self::get_time_entry_in_conn(&tx, entry_id)?
             .ok_or_else(|| DbError::NotFound(format!("time_entry {entry_id}")))?;
@@ -1510,8 +1623,63 @@ impl Database {
     }
 
     pub fn get_recorded_subtask_project_id(&self, entry_id: &str) -> DbResult<Option<String>> {
+        if let Some(meta) = self.get_synced_subtask_meta(entry_id)? {
+            return Ok(Some(meta.project_id));
+        }
         let key = format!("{SETTING_SUBTASK_PROJECT_PREFIX}{entry_id}");
         self.get_setting_raw::<String>(&key)
+    }
+
+    pub fn get_synced_subtask_meta(&self, entry_id: &str) -> DbResult<Option<SyncedSubtaskMeta>> {
+        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        Self::get_synced_subtask_meta_in_conn(&conn, entry_id)
+    }
+
+    pub fn save_synced_subtask_meta(
+        &self,
+        entry_id: &str,
+        meta: &SyncedSubtaskMeta,
+    ) -> DbResult<()> {
+        let now = Utc::now().timestamp_millis();
+        let mut conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let tx = conn.transaction()?;
+        let mut merged = meta.clone();
+        if let Some(current) = Self::get_synced_subtask_meta_in_conn(&tx, entry_id)? {
+            if current.edit_version > merged.edit_version {
+                merged.edit_version = current.edit_version;
+                merged.needs_update = true;
+            }
+        }
+        Self::save_synced_subtask_meta_in_conn(&tx, entry_id, &merged, now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Clears the remote TickTick task link (e.g. after deleting an old remote task before recreating
+    /// it under a new parent, or when TickTick returned HTTP 404).
+    pub fn clear_ticktick_subtask_link(&self, entry_id: &str) -> DbResult<TimeEntry> {
+        let now = Utc::now().timestamp_millis();
+        let mut conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let tx = conn.transaction()?;
+
+        tx.execute(
+            "UPDATE time_entries
+             SET ticktick_subtask_id = NULL,
+                 updated_at = ?1
+             WHERE id = ?2",
+            params![now, entry_id],
+        )?;
+        let project_key = format!("{SETTING_SUBTASK_PROJECT_PREFIX}{entry_id}");
+        let meta_key = format!("{SETTING_SUBTASK_META_PREFIX}{entry_id}");
+        tx.execute(
+            "DELETE FROM settings WHERE key IN (?1, ?2)",
+            params![project_key, meta_key],
+        )?;
+
+        let updated = Self::get_time_entry_in_conn(&tx, entry_id)?
+            .ok_or_else(|| DbError::NotFound(format!("time_entry {entry_id}")))?;
+        tx.commit()?;
+        Ok(updated)
     }
 
     pub fn mark_time_entry_synced(&self, entry_id: &str) -> DbResult<TimeEntry> {
@@ -1527,13 +1695,197 @@ impl Database {
              WHERE id = ?2",
             params![now, entry_id],
         )?;
-        let project_key = format!("{SETTING_SUBTASK_PROJECT_PREFIX}{entry_id}");
-        tx.execute("DELETE FROM settings WHERE key = ?1", params![project_key])?;
+        if let Some(mut meta) = Self::get_synced_subtask_meta_in_conn(&tx, entry_id)? {
+            meta.completed = true;
+            meta.needs_update = false;
+            Self::save_synced_subtask_meta_in_conn(&tx, entry_id, &meta, now)?;
+        }
 
         let updated = Self::get_time_entry_in_conn(&tx, entry_id)?
             .ok_or_else(|| DbError::NotFound(format!("time_entry {entry_id}")))?;
         tx.commit()?;
         Ok(updated)
+    }
+
+    /// Finalizes a TickTick sync cycle while checking `expected_edit_version` so any concurrent user
+    /// edit made while network calls were in flight is never silently overwritten as `synced`.
+    /// Returns `(updated_entry, has_newer_edits)`.
+    pub fn complete_subtask_sync(
+        &self,
+        entry_id: &str,
+        sync_mode: &str,
+        final_meta: SyncedSubtaskMeta,
+        expected_edit_version: u64,
+    ) -> DbResult<(TimeEntry, bool)> {
+        let now = Utc::now().timestamp_millis();
+        let mut conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let tx = conn.transaction()?;
+
+        let current_edit_version = Self::get_synced_subtask_meta_in_conn(&tx, entry_id)?
+            .map(|m| m.edit_version)
+            .unwrap_or(expected_edit_version);
+        let has_newer_edits = current_edit_version != expected_edit_version;
+
+        let persisted_meta = SyncedSubtaskMeta {
+            project_id: final_meta.project_id,
+            parent_id: final_meta.parent_id,
+            completed: true,
+            needs_update: has_newer_edits,
+            edit_version: current_edit_version,
+        };
+        Self::save_synced_subtask_meta_in_conn(&tx, entry_id, &persisted_meta, now)?;
+
+        if has_newer_edits {
+            tx.execute(
+                "UPDATE time_entries
+                 SET sync_mode = ?1,
+                     sync_status = 'pending',
+                     sync_error = NULL,
+                     updated_at = ?2
+                 WHERE id = ?3",
+                params![sync_mode, now, entry_id],
+            )?;
+        } else {
+            tx.execute(
+                "UPDATE time_entries
+                 SET sync_mode = ?1,
+                     sync_status = 'synced',
+                     sync_error = NULL,
+                     updated_at = ?2
+                 WHERE id = ?3",
+                params![sync_mode, now, entry_id],
+            )?;
+        }
+
+        let updated = Self::get_time_entry_in_conn(&tx, entry_id)?
+            .ok_or_else(|| DbError::NotFound(format!("time_entry {entry_id}")))?;
+        tx.commit()?;
+        Ok((updated, has_newer_edits))
+    }
+
+    fn get_synced_subtask_meta_in_conn(
+        conn: &Connection,
+        entry_id: &str,
+    ) -> DbResult<Option<SyncedSubtaskMeta>> {
+        let key = format!("{SETTING_SUBTASK_META_PREFIX}{entry_id}");
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT value_json FROM settings WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match raw {
+            Some(json) => Ok(Some(serde_json::from_str(&json)?)),
+            None => Ok(None),
+        }
+    }
+
+    fn save_synced_subtask_meta_in_conn(
+        conn: &Connection,
+        entry_id: &str,
+        meta: &SyncedSubtaskMeta,
+        updated_at: i64,
+    ) -> DbResult<()> {
+        let meta_key = format!("{SETTING_SUBTASK_META_PREFIX}{entry_id}");
+        Self::upsert_setting_row(conn, &meta_key, &serde_json::to_string(meta)?, updated_at)?;
+        let project_key = format!("{SETTING_SUBTASK_PROJECT_PREFIX}{entry_id}");
+        Self::upsert_setting_row(
+            conn,
+            &project_key,
+            &serde_json::to_string(&meta.project_id)?,
+            updated_at,
+        )?;
+        Ok(())
+    }
+
+    fn infer_legacy_subtask_meta_in_conn(conn: &Connection, entry: &TimeEntry) -> SyncedSubtaskMeta {
+        let legacy_project: Option<String> = conn
+            .query_row(
+                "SELECT value_json FROM settings WHERE key = ?1",
+                params![format!("{SETTING_SUBTASK_PROJECT_PREFIX}{}", entry.id)],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<String>(&raw).ok());
+
+        let fallback_project: Option<String> = conn
+            .query_row(
+                "SELECT value_json FROM settings WHERE key = ?1",
+                params![SETTING_FALLBACK_PROJECT_ID],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<Option<String>>(&raw).ok())
+            .flatten();
+
+        let inbox_project: Option<String> = conn
+            .query_row(
+                "SELECT id FROM ticktick_projects
+                 WHERE is_inbox = 1
+                 ORDER BY closed ASC, synced_at DESC
+                 LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+
+        let parent_project: Option<String> = entry.ticktick_parent_task_id.as_deref().and_then(|pid| {
+            conn.query_row(
+                "SELECT project_id FROM ticktick_tasks WHERE id = ?1",
+                params![pid],
+                |row| row.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+        });
+
+        let effective_mode = entry
+            .sync_mode
+            .as_deref()
+            .map(SyncMode::from_db)
+            .unwrap_or_else(|| {
+                if entry.ticktick_parent_task_id.is_some() {
+                    SyncMode::Subtask
+                } else {
+                    SyncMode::FallbackList
+                }
+            });
+
+        let project_id = legacy_project.unwrap_or_else(|| {
+            let inbox = inbox_project.as_deref().unwrap_or("inbox");
+            match effective_mode {
+                SyncMode::Subtask => parent_project
+                    .clone()
+                    .or_else(|| entry.ticktick_project_id.clone())
+                    .unwrap_or_else(|| inbox.to_string()),
+                SyncMode::FallbackList => fallback_project
+                    .or_else(|| entry.ticktick_project_id.clone())
+                    .or(parent_project)
+                    .unwrap_or_else(|| inbox.to_string()),
+            }
+        });
+
+        let parent_id = if effective_mode == SyncMode::Subtask {
+            entry.ticktick_parent_task_id.clone()
+        } else {
+            None
+        };
+
+        SyncedSubtaskMeta {
+            project_id,
+            parent_id,
+            completed: entry.sync_status == SyncStatus::Synced,
+            needs_update: false,
+            edit_version: 0,
+        }
     }
 
     pub fn mark_time_entry_sync_failed(

@@ -494,7 +494,7 @@ export function TimelineView({
     }
   }
 
-  async function handleSaveInspectedEntry() {
+  async function handleSaveInspectedEntry(pushToTickTick = false) {
     if (!inspectedEntry) return;
     const nextStart = applyTimeInputToDate(inspectedEntry.startedAt, entryEditStartHm);
     if (nextStart === null) return;
@@ -511,6 +511,9 @@ export function TimelineView({
       ticktickProjectId: entryEditProjectId,
       tagIds: entryEditTagIds,
     });
+    if (pushToTickTick) {
+      await onRequestTickTickSync(inspectedEntry);
+    }
     setInspectedEntryId(null);
   }
 
@@ -1413,6 +1416,23 @@ export function TimelineView({
                   />
                 </div>
 
+                {entryEditTagIds.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {entryEditTagIds.map((tid) => {
+                      const tag = tagMap.get(tid);
+                      if (!tag) return null;
+                      return (
+                        <span
+                          key={tag.id}
+                          className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-zinc-300"
+                        >
+                          #{tag.name}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
                   <button
                     type="button"
@@ -1429,7 +1449,7 @@ export function TimelineView({
                     {inspectedEntry.endedAt !== null && inspectedEntry.syncStatus !== "synced" && (
                       <button
                         type="button"
-                        onClick={() => void onRequestTickTickSync(inspectedEntry)}
+                        onClick={() => void handleSaveInspectedEntry(true)}
                         className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 text-xs font-medium text-emerald-300 ring-1 ring-inset ring-emerald-500/25 transition-colors hover:bg-emerald-500/25"
                       >
                         <CloudUpload className="h-3.5 w-3.5" />
@@ -1438,7 +1458,7 @@ export function TimelineView({
                     )}
                     <button
                       type="button"
-                      onClick={() => void handleSaveInspectedEntry()}
+                      onClick={() => void handleSaveInspectedEntry(false)}
                       className="inline-flex h-8 items-center gap-1 rounded-lg bg-indigo-500 px-3 text-xs font-medium text-white transition-colors hover:bg-indigo-400"
                     >
                       <Check className="h-3.5 w-3.5" />

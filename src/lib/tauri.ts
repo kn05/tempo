@@ -908,28 +908,57 @@ export async function updateTimeEntry(
   const state = getPreviewState();
   let updated: TimeEntry | null = null;
   let wasRunning = false;
+  let requeuedForTickTick = false;
   const now = Date.now();
   const nextEntries = state.entries.map((entry) => {
     if (entry.id !== id) return entry;
     wasRunning = entry.endedAt === null;
+    const nextDescription = input.description ?? entry.description;
     const nextStartedAt = input.startedAt ?? entry.startedAt;
     const nextEndedAt = input.endedAt !== undefined ? input.endedAt : entry.endedAt;
     if (nextEndedAt !== null && nextEndedAt < nextStartedAt) {
       throw new Error("endedAt must be greater than or equal to startedAt");
     }
+    const nextProjectId =
+      input.ticktickProjectId !== undefined ? input.ticktickProjectId : entry.ticktickProjectId;
+    const nextParentTaskId =
+      input.ticktickParentTaskId !== undefined
+        ? input.ticktickParentTaskId
+        : entry.ticktickParentTaskId;
+    const nextTagIds = input.tagIds ?? entry.tagIds;
+    const nextCompleteParent = input.completeParentTask ?? entry.completeParentTask;
+
+    const prevTagsKey = [...new Set(entry.tagIds)].sort().join(",");
+    const nextTagsKey = [...new Set(nextTagIds)].sort().join(",");
+    const ticktickFieldsChanged =
+      nextDescription !== entry.description ||
+      nextStartedAt !== entry.startedAt ||
+      nextEndedAt !== entry.endedAt ||
+      nextProjectId !== entry.ticktickProjectId ||
+      nextParentTaskId !== entry.ticktickParentTaskId ||
+      nextCompleteParent !== entry.completeParentTask ||
+      prevTagsKey !== nextTagsKey;
+
+    const shouldRequeue =
+      nextEndedAt !== null &&
+      ticktickFieldsChanged &&
+      (entry.ticktickSubtaskId !== null || entry.syncStatus === "synced");
+    if (shouldRequeue) {
+      requeuedForTickTick = true;
+    }
+
     updated = {
       ...entry,
-      description: input.description ?? entry.description,
+      description: nextDescription,
       startedAt: nextStartedAt,
       endedAt: nextEndedAt,
-      ticktickProjectId:
-        input.ticktickProjectId !== undefined ? input.ticktickProjectId : entry.ticktickProjectId,
-      ticktickParentTaskId:
-        input.ticktickParentTaskId !== undefined
-          ? input.ticktickParentTaskId
-          : entry.ticktickParentTaskId,
-      tagIds: input.tagIds ?? entry.tagIds,
-      completeParentTask: input.completeParentTask ?? entry.completeParentTask,
+      ticktickProjectId: nextProjectId,
+      ticktickParentTaskId: nextParentTaskId,
+      tagIds: nextTagIds,
+      completeParentTask: nextCompleteParent,
+      syncStatus: shouldRequeue ? "pending" : entry.syncStatus,
+      syncError: shouldRequeue ? null : entry.syncError,
+      retryCount: shouldRequeue ? 0 : entry.retryCount,
       updatedAt: now,
     };
     return updated;
@@ -940,6 +969,14 @@ export async function updateTimeEntry(
     notifyPreviewTimerChanged(running);
   } else {
     notifyPreviewEntriesChanged();
+  }
+  if (requeuedForTickTick) {
+    notifyPreviewTickTickChanged();
+    if (state.ticktickAuth.connected) {
+      window.setTimeout(() => {
+        flushPreviewEntries(new Set([id]));
+      }, 350);
+    }
   }
   return updated;
 }
