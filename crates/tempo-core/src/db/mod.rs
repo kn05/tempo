@@ -67,8 +67,9 @@ pub const SETTING_TICKTICK_LAST_SYNC_ERROR: &str = "ticktick_last_sync_error";
 const SETTING_SUBTASK_PROJECT_PREFIX: &str = "ticktick_subtask_project:";
 const SETTING_SUBTASK_META_PREFIX: &str = "ticktick_subtask_meta:";
 
-/// Persistent remote metadata for a TickTick task created from a local `time_entries` row.
-/// Enables in-place updates, project moves, parent re-linking, and race-free concurrent edits.
+/// Persistent remote metadata for a TickTick task or focus record created from a local
+/// `time_entries` row. Enables in-place updates, project moves, parent re-linking, focus
+/// delete+recreate edits, and race-free concurrent edits.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncedSubtaskMeta {
@@ -81,6 +82,8 @@ pub struct SyncedSubtaskMeta {
     pub needs_update: bool,
     #[serde(default)]
     pub edit_version: u64,
+    #[serde(default)]
+    pub focus_type: Option<i32>,
 }
 
 impl Database {
@@ -1579,6 +1582,7 @@ impl Database {
                 completed: false,
                 needs_update: false,
                 edit_version: 0,
+                focus_type: None,
             },
         )
     }
@@ -1732,6 +1736,7 @@ impl Database {
             completed: true,
             needs_update: has_newer_edits,
             edit_version: current_edit_version,
+            focus_type: final_meta.focus_type,
         };
         Self::save_synced_subtask_meta_in_conn(&tx, entry_id, &persisted_meta, now)?;
 
@@ -1870,10 +1875,12 @@ impl Database {
                     .or_else(|| entry.ticktick_project_id.clone())
                     .or(parent_project)
                     .unwrap_or_else(|| inbox.to_string()),
+                SyncMode::Focus => String::new(),
             }
         });
 
-        let parent_id = if effective_mode == SyncMode::Subtask {
+        let parent_id = if effective_mode == SyncMode::Subtask || effective_mode == SyncMode::Focus
+        {
             entry.ticktick_parent_task_id.clone()
         } else {
             None
@@ -1885,6 +1892,11 @@ impl Database {
             completed: entry.sync_status == SyncStatus::Synced,
             needs_update: false,
             edit_version: 0,
+            focus_type: if effective_mode == SyncMode::Focus {
+                Some(crate::ticktick::TICKTICK_FOCUS_TYPE_TIMING)
+            } else {
+                None
+            },
         }
     }
 

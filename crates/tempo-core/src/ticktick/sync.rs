@@ -18,9 +18,9 @@ use crate::models::{
     TickTickTask, TimeEntry,
 };
 use crate::ticktick::client::{
-    build_default_http_client, format_ticktick_timestamp, CreateTaskRequest, MoveTaskItem,
-    TaskFilterRequest, TickTickClient, TickTickError, TickTickTaskDto, UpdateTaskRequest,
-    TICKTICK_API_BASE,
+    build_default_http_client, format_ticktick_timestamp, CreateFocusRequest, CreateTaskRequest,
+    MoveTaskItem, TaskFilterRequest, TickTickClient, TickTickError, TickTickTaskDto,
+    UpdateTaskRequest, TICKTICK_API_BASE, TICKTICK_FOCUS_TYPE_TIMING,
 };
 use crate::ticktick::oauth::{
     build_authorize_url, exchange_authorization_code, format_redirect_uri, generate_oauth_state,
@@ -558,13 +558,19 @@ impl TickTickService {
     }
 
     /// Marks a completed local time entry as `pending` in the offline sync queue and wakes the worker.
-    pub fn enqueue_entry_sync(&self, entry_id: &str) -> Result<TimeEntry, SyncServiceError> {
+    /// Pass `mode_override` (e.g. `Some(SyncMode::Focus)`) to target a specific TickTick sync mode
+    /// regardless of the global default setting.
+    pub fn enqueue_entry_sync(
+        &self,
+        entry_id: &str,
+        mode_override: Option<SyncMode>,
+    ) -> Result<TimeEntry, SyncServiceError> {
         let settings = self.db.get_settings()?;
         let entry = self
             .db
             .get_time_entry(entry_id)?
             .ok_or_else(|| DbError::NotFound(format!("time_entry {entry_id}")))?;
-        let effective_mode = resolve_effective_sync_mode(&entry, &settings);
+        let effective_mode = resolve_effective_sync_mode(&entry, &settings, mode_override);
         let updated = self
             .db
             .enqueue_time_entry_sync(entry_id, &effective_mode)?;
@@ -572,20 +578,24 @@ impl TickTickService {
         Ok(updated)
     }
 
-    /// Conditionally enqueues a just-stopped timer if `auto_sync_on_stop` is enabled, TickTick is
-    /// connected, and the entry is linked to a TickTick parent task.
+    /// Conditionally enqueues a just-stopped timer if `auto_sync_on_stop` is enabled and TickTick is
+    /// connected. In Focus mode, unlinked entries are also auto-enqueued; in Task modes, only
+    /// task-linked entries are auto-enqueued.
     pub fn maybe_auto_enqueue_stopped_entry(&self, entry: &TimeEntry) -> Option<TimeEntry> {
-        if entry.ended_at.is_none() || entry.ticktick_parent_task_id.is_none() {
+        if entry.ended_at.is_none() {
             return None;
         }
         let settings = self.db.get_settings().ok()?;
         if !settings.auto_sync_on_stop {
             return None;
         }
+        if settings.sync_mode != SyncMode::Focus && entry.ticktick_parent_task_id.is_none() {
+            return None;
+        }
         if self.credentials.load_credentials().ok().flatten().is_none() {
             return None;
         }
-        self.enqueue_entry_sync(&entry.id).ok()
+        self.enqueue_entry_sync(&entry.id, None).ok()
     }
 
     /// Synchronizes a single queued entry to TickTick using 2-step idempotent creation & completion.
@@ -712,15 +722,41 @@ impl TickTickService {
             .as_ref()
             .is_some_and(|m| m.needs_update);
 
-        let effective_mode = if entry.ticktick_subtask_id.is_some() && !has_pending_remote_update {
+        let effective_mode = if entry.sync_mode.as_deref() == Some(SyncMode::Focus.as_str()) {
+            SyncMode::Focus
+        } else if entry.ticktick_subtask_id.is_some() && !has_pending_remote_update {
             entry
                 .sync_mode
                 .as_deref()
                 .map(SyncMode::from_db)
-                .unwrap_or_else(|| resolve_effective_sync_mode(&entry, &settings))
+                .unwrap_or_else(|| resolve_effective_sync_mode(&entry, &settings, None))
+        } else if entry.ticktick_subtask_id.is_none() && entry.sync_mode.is_some() {
+            let queued_mode = entry.sync_mode.as_deref().map(SyncMode::from_db);
+            resolve_effective_sync_mode(&entry, &settings, queued_mode)
         } else {
-            resolve_effective_sync_mode(&entry, &settings)
+            let fallback_pref = if settings.sync_mode == SyncMode::Focus {
+                Some(SyncMode::Subtask)
+            } else {
+                None
+            };
+            resolve_effective_sync_mode(&entry, &settings, fallback_pref)
         };
+
+        let tag_names = self.db.get_tag_names_for_ids(&entry.tag_ids)?;
+
+        if effective_mode == SyncMode::Focus {
+            return self
+                .sync_focus_entry_locked(
+                    entry,
+                    ended_at,
+                    parent_task.as_ref(),
+                    cached_inbox_id.as_deref(),
+                    existing_meta,
+                    snapshot_edit_version,
+                    &tag_names,
+                )
+                .await;
+        }
 
         let desired_project_id = resolve_target_project_id(
             &effective_mode,
@@ -738,7 +774,6 @@ impl TickTickService {
             .ticktick_time_zone
             .clone()
             .unwrap_or_else(detect_local_time_zone);
-        let tag_names = self.db.get_tag_names_for_ids(&entry.tag_ids)?;
         let (title, content) = build_sync_task_title_and_content(
             &entry,
             parent_task.as_ref(),
@@ -763,6 +798,7 @@ impl TickTickService {
                         completed: false,
                         needs_update: false,
                         edit_version: snapshot_edit_version,
+                        focus_type: None,
                     }
                 }
             };
@@ -931,6 +967,7 @@ impl TickTickService {
                         completed: false,
                         needs_update: false,
                         edit_version: snapshot_edit_version,
+                        focus_type: None,
                     },
                 )?;
                 (created.id, actual_project_id, desired_parent_id, true)
@@ -989,6 +1026,134 @@ impl TickTickService {
                 completed: true,
                 needs_update: false,
                 edit_version: snapshot_edit_version,
+                focus_type: None,
+            },
+            snapshot_edit_version,
+        )?;
+        if has_newer_edits {
+            self.wake_sync_worker();
+        }
+        Ok(synced)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn sync_focus_entry_locked(
+        &self,
+        mut entry: TimeEntry,
+        ended_at: i64,
+        parent_task: Option<&TickTickTask>,
+        cached_inbox_id: Option<&str>,
+        existing_meta: Option<SyncedSubtaskMeta>,
+        snapshot_edit_version: u64,
+        tag_names: &[String],
+    ) -> Result<TimeEntry, SyncServiceError> {
+        let entry_id = entry.id.clone();
+
+        // Step 1: Reuse existing unedited focus record on Step 3 retry, or delete+recreate on edit
+        // (TickTick Open API v1 provides create & delete for focus records, without an update endpoint).
+        let mut focus_type_used = existing_meta
+            .as_ref()
+            .and_then(|m| m.focus_type)
+            .unwrap_or(TICKTICK_FOCUS_TYPE_TIMING);
+        let mut has_remote_focus = false;
+
+        if let Some(existing_focus_id) = entry.ticktick_subtask_id.clone() {
+            let needs_update = existing_meta.as_ref().is_some_and(|m| m.needs_update);
+            if !needs_update {
+                has_remote_focus = true;
+            } else {
+                let delete_type = focus_type_used;
+                if let Err(err) = self
+                    .execute_api(|client| {
+                        let fid = existing_focus_id.clone();
+                        async move { client.delete_focus(&fid, delete_type).await }
+                    })
+                    .await
+                {
+                    if !matches!(&err, SyncServiceError::Api(api_err) if api_err.is_not_found()) {
+                        return self.handle_sync_step_error(&entry_id, err);
+                    }
+                }
+                entry = self.db.clear_ticktick_subtask_link(&entry_id)?;
+            }
+        }
+
+        if !has_remote_focus {
+            let start_secs = entry.started_at.div_euclid(1_000);
+            let end_secs = ended_at.div_euclid(1_000).max(start_secs + 1);
+            let duration_secs = end_secs - start_secs;
+            let req = CreateFocusRequest {
+                focus_type: TICKTICK_FOCUS_TYPE_TIMING,
+                task_id: entry.ticktick_parent_task_id.clone(),
+                note: build_focus_note(&entry, tag_names),
+                start_time: format_ticktick_timestamp(start_secs * 1_000),
+                end_time: format_ticktick_timestamp(end_secs * 1_000),
+                pause_duration: None,
+                duration: duration_secs,
+            };
+
+            let created = match self
+                .execute_api(|client| {
+                    let payload = req.clone();
+                    async move { client.create_focus(&payload).await }
+                })
+                .await
+            {
+                Ok(dto) => dto,
+                Err(err) => return self.handle_sync_step_error(&entry_id, err),
+            };
+
+            focus_type_used = created.focus_type.unwrap_or(TICKTICK_FOCUS_TYPE_TIMING);
+            entry = self.db.record_ticktick_subtask_created_with_meta(
+                &entry_id,
+                &created.id,
+                SyncMode::Focus.as_str(),
+                SyncedSubtaskMeta {
+                    project_id: String::new(),
+                    parent_id: entry.ticktick_parent_task_id.clone(),
+                    completed: true,
+                    needs_update: false,
+                    edit_version: snapshot_edit_version,
+                    focus_type: Some(focus_type_used),
+                },
+            )?;
+        }
+
+        // Step 2 (Optional): Complete linked parent task without touching its planned schedule.
+        if entry.complete_parent_task {
+            if let Some(parent_id) = entry.ticktick_parent_task_id.as_deref() {
+                let parent_project_id = parent_task
+                    .map(|t| t.project_id.clone())
+                    .or_else(|| entry.ticktick_project_id.clone())
+                    .or_else(|| cached_inbox_id.map(ToOwned::to_owned))
+                    .unwrap_or_else(|| "inbox".to_string());
+
+                if let Err(err) = self
+                    .execute_api(|client| {
+                        let pid = parent_project_id.clone();
+                        let tid = parent_id.to_string();
+                        async move { client.complete_task(&pid, &tid).await }
+                    })
+                    .await
+                {
+                    return self.handle_sync_step_error(&entry_id, err);
+                }
+
+                let _ = self.db.mark_ticktick_task_completed(parent_id);
+            }
+        }
+
+        self.record_last_error(None);
+        let (synced, has_newer_edits) = self.db.complete_subtask_sync(
+            &entry_id,
+            SyncMode::Focus.as_str(),
+            SyncedSubtaskMeta {
+                project_id: String::new(),
+                parent_id: entry.ticktick_parent_task_id.clone(),
+                completed: true,
+                needs_update: false,
+                edit_version: snapshot_edit_version,
+                focus_type: Some(focus_type_used),
             },
             snapshot_edit_version,
         )?;
@@ -1199,12 +1364,47 @@ impl Drop for SyncWorkerHandle {
     }
 }
 
-fn resolve_effective_sync_mode(entry: &TimeEntry, settings: &crate::models::AppSettings) -> SyncMode {
-    match settings.sync_mode {
+fn resolve_effective_sync_mode(
+    entry: &TimeEntry,
+    settings: &crate::models::AppSettings,
+    mode_override: Option<SyncMode>,
+) -> SyncMode {
+    let target = mode_override.unwrap_or_else(|| settings.sync_mode.clone());
+    match target {
+        SyncMode::Focus => SyncMode::Focus,
         SyncMode::Subtask if entry.ticktick_parent_task_id.is_some() => SyncMode::Subtask,
         SyncMode::Subtask => SyncMode::FallbackList,
         SyncMode::FallbackList => SyncMode::FallbackList,
     }
+}
+
+fn build_focus_note(entry: &TimeEntry, tag_names: &[String]) -> Option<String> {
+    let desc = entry.description.trim();
+    let tag_line = if tag_names.is_empty() {
+        String::new()
+    } else {
+        tag_names
+            .iter()
+            .map(|t| t.trim())
+            .filter(|t| !t.is_empty())
+            .map(|t| format!("#{t}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+
+    let combined = match (desc.is_empty(), tag_line.is_empty()) {
+        (false, true) => desc.to_string(),
+        (false, false) => format!("{desc}\n{tag_line}"),
+        (true, false) => tag_line,
+        (true, true) => {
+            if entry.ticktick_parent_task_id.is_some() {
+                return None;
+            }
+            "(Untitled)".to_string()
+        }
+    };
+
+    Some(combined.chars().take(5_000).collect())
 }
 
 fn resolve_target_project_id(
@@ -1239,6 +1439,7 @@ fn resolve_target_project_id(
                     .unwrap_or_else(|| inbox_fallback.to_string())
             }
         }
+        SyncMode::Focus => String::new(),
     }
 }
 
@@ -1667,7 +1868,7 @@ mod tests {
             .unwrap();
 
         // Queue while offline first -> stays pending without failing.
-        let queued = service.enqueue_entry_sync(&entry.id).unwrap();
+        let queued = service.enqueue_entry_sync(&entry.id, None).unwrap();
         assert_eq!(queued.sync_status, SyncStatus::Pending);
         let offline_batch = service.process_sync_queue(false).await.unwrap();
         assert_eq!(offline_batch.skipped, 1);
@@ -1780,7 +1981,7 @@ mod tests {
             })
             .unwrap();
 
-        service.enqueue_entry_sync(&entry.id).unwrap();
+        service.enqueue_entry_sync(&entry.id, None).unwrap();
         let synced = service.sync_single_entry(&entry.id).await.unwrap();
         assert_eq!(synced.sync_status, SyncStatus::Synced);
         assert_eq!(synced.sync_mode.as_deref(), Some("fallback_list"));
@@ -1832,7 +2033,7 @@ mod tests {
             })
             .unwrap();
 
-        service.enqueue_entry_sync(&entry.id).unwrap();
+        service.enqueue_entry_sync(&entry.id, None).unwrap();
 
         let batch = tokio::time::timeout(Duration::from_secs(3), rx)
             .await
@@ -1920,7 +2121,7 @@ mod tests {
             })
             .unwrap();
 
-        service.enqueue_entry_sync(&entry.id).unwrap();
+        service.enqueue_entry_sync(&entry.id, None).unwrap();
         let synced1 = service.sync_single_entry(&entry.id).await.unwrap();
         assert_eq!(synced1.sync_status, SyncStatus::Synced);
         assert_eq!(create_calls.load(Ordering::SeqCst), 1);
@@ -2057,7 +2258,7 @@ mod tests {
             })
             .unwrap();
 
-        service.enqueue_entry_sync(&entry.id).unwrap();
+        service.enqueue_entry_sync(&entry.id, None).unwrap();
         let synced1 = service.sync_single_entry(&entry.id).await.unwrap();
         assert_eq!(synced1.ticktick_subtask_id.as_deref(), Some("standalone-1"));
 
@@ -2152,5 +2353,224 @@ mod tests {
         assert_eq!(synced.sync_status, SyncStatus::Synced);
         assert_eq!(move_calls.load(Ordering::SeqCst), 1);
         assert_eq!(update_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn focus_mode_creates_timing_record_supports_per_entry_override_and_recreates_on_edit() {
+        let create_calls = Arc::new(AtomicUsize::new(0));
+        let delete_calls = Arc::new(AtomicUsize::new(0));
+        let complete_parent_calls = Arc::new(AtomicUsize::new(0));
+
+        let create_cnt = Arc::clone(&create_calls);
+        let delete_cnt = Arc::clone(&delete_calls);
+        let comp_par_cnt = Arc::clone(&complete_parent_calls);
+
+        let (base_url, recorded) = spawn_mock_server(move |req| {
+            match (req.method.as_str(), req.path.as_str()) {
+                ("GET", "/open/v1/project") => (200, "[]".into()),
+                ("POST", "/open/v1/focus") => {
+                    let n = create_cnt.fetch_add(1, Ordering::SeqCst);
+                    let body: serde_json::Value = serde_json::from_str(&req.body).unwrap();
+                    assert_eq!(body["type"], 1);
+                    if n == 0 {
+                        assert_eq!(body["taskId"], "parent-focus");
+                        assert_eq!(body["note"], "Timeline review\n#deep-work");
+                        assert_eq!(body["duration"], 1800);
+                        (
+                            200,
+                            r#"{"id":"focus-101","type":1,"taskId":"parent-focus","duration":1800}"#
+                                .into(),
+                        )
+                    } else {
+                        assert_eq!(body["taskId"], "parent-focus");
+                        assert_eq!(body["note"], "Updated timeline review\n#deep-work");
+                        assert_eq!(body["duration"], 2400);
+                        (
+                            200,
+                            r#"{"id":"focus-202","type":1,"taskId":"parent-focus","duration":2400}"#
+                                .into(),
+                        )
+                    }
+                }
+                ("DELETE", "/open/v1/focus/focus-101?type=1") => {
+                    delete_cnt.fetch_add(1, Ordering::SeqCst);
+                    (200, "".into())
+                }
+                ("POST", "/open/v1/project/proj-1/task/parent-focus/complete") => {
+                    comp_par_cnt.fetch_add(1, Ordering::SeqCst);
+                    (200, "".into())
+                }
+                _ => (404, "{}".into()),
+            }
+        })
+        .await;
+
+        let (db, _store, service) = make_service(&base_url);
+        service.connect_personal_token("tok").await.unwrap();
+
+        // Keep global default as Subtask to verify per-entry Focus override works cleanly.
+        assert_eq!(db.get_settings().unwrap().sync_mode, SyncMode::Subtask);
+
+        db.upsert_ticktick_project(&TickTickProject {
+            id: "proj-1".into(),
+            name: "Work".into(),
+            color: None,
+            sort_order: 1,
+            is_inbox: false,
+            closed: false,
+            synced_at: 100,
+        })
+        .unwrap();
+        db.upsert_ticktick_task(&TickTickTask {
+            id: "parent-focus".into(),
+            project_id: "proj-1".into(),
+            parent_id: None,
+            title: "Ship Focus Sync".into(),
+            content: None,
+            tags: vec![],
+            status: 0,
+            start_date: None,
+            due_date: None,
+            synced_at: 100,
+        })
+        .unwrap();
+        let tag = db.upsert_tag("deep-work", "local", None).unwrap();
+
+        let entry = db
+            .create_time_entry(CreateTimeEntryInput {
+                description: "Timeline review".into(),
+                started_at: 1_700_000_000_400, // fractional ms should align cleanly to whole seconds
+                ended_at: 1_700_001_800_200,
+                ticktick_project_id: Some("proj-1".into()),
+                ticktick_parent_task_id: Some("parent-focus".into()),
+                tag_ids: vec![tag.id.clone()],
+                complete_parent_task: true,
+            })
+            .unwrap();
+
+        let queued = service
+            .enqueue_entry_sync(&entry.id, Some(SyncMode::Focus))
+            .unwrap();
+        assert_eq!(queued.sync_mode.as_deref(), Some("focus"));
+        assert_eq!(queued.sync_status, SyncStatus::Pending);
+
+        let synced1 = service.sync_single_entry(&entry.id).await.unwrap();
+        assert_eq!(synced1.sync_status, SyncStatus::Synced);
+        assert_eq!(synced1.sync_mode.as_deref(), Some("focus"));
+        assert_eq!(synced1.ticktick_subtask_id.as_deref(), Some("focus-101"));
+        assert_eq!(create_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(complete_parent_calls.load(Ordering::SeqCst), 1);
+
+        // Edit the synced focus entry -> stays in Focus mode, deletes focus-101, creates focus-202.
+        let edited = db
+            .update_time_entry(
+                &entry.id,
+                crate::models::UpdateTimeEntryInput {
+                    description: Some("Updated timeline review".into()),
+                    ended_at: Some(1_700_002_400_900),
+                    complete_parent_task: Some(false),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(edited.sync_status, SyncStatus::Pending);
+
+        let synced2 = service.sync_single_entry(&entry.id).await.unwrap();
+        assert_eq!(synced2.sync_status, SyncStatus::Synced);
+        assert_eq!(synced2.sync_mode.as_deref(), Some("focus"));
+        assert_eq!(synced2.ticktick_subtask_id.as_deref(), Some("focus-202"));
+        assert_eq!(delete_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(create_calls.load(Ordering::SeqCst), 2);
+
+        // Verify no `/open/v1/task` creation was ever called for a focus entry.
+        let reqs = recorded.lock().unwrap();
+        assert!(!reqs.iter().any(|r| r.method == "POST" && r.path == "/open/v1/task"));
+    }
+
+    #[tokio::test]
+    async fn focus_mode_works_without_linked_task_and_handles_retry_after_parent_complete_error() {
+        let create_calls = Arc::new(AtomicUsize::new(0));
+        let fail_first_complete = Arc::new(AtomicBool::new(true));
+
+        let create_cnt = Arc::clone(&create_calls);
+        let fail_flag = Arc::clone(&fail_first_complete);
+
+        let (base_url, _recorded) = spawn_mock_server(move |req| {
+            match (req.method.as_str(), req.path.as_str()) {
+                ("GET", "/open/v1/project") => (200, "[]".into()),
+                ("POST", "/open/v1/focus") => {
+                    let n = create_cnt.fetch_add(1, Ordering::SeqCst);
+                    let body: serde_json::Value = serde_json::from_str(&req.body).unwrap();
+                    assert_eq!(body["type"], 1);
+                    if n == 0 {
+                        assert!(body.get("taskId").is_none());
+                        assert_eq!(body["note"], "Ad-hoc coding");
+                        assert_eq!(body["duration"], 600);
+                        (200, r#"{"id":"focus-adhoc","type":1,"duration":600}"#.into())
+                    } else {
+                        assert_eq!(body["taskId"], "task-9");
+                        (200, r#"{"id":"focus-linked","type":1,"duration":600}"#.into())
+                    }
+                }
+                ("POST", "/open/v1/project/inbox/task/task-9/complete") => {
+                    if fail_flag.swap(false, Ordering::SeqCst) {
+                        (500, r#"{"error":"transient"}"#.into())
+                    } else {
+                        (200, "".into())
+                    }
+                }
+                _ => (404, "{}".into()),
+            }
+        })
+        .await;
+
+        let (db, _store, service) = make_service(&base_url);
+        service.connect_personal_token("tok").await.unwrap();
+
+        let mut settings = AppSettings::default();
+        settings.sync_mode = SyncMode::Focus;
+        settings.auto_sync_on_stop = true;
+        db.update_settings(&settings).unwrap();
+
+        // 1. Ad-hoc entry without taskId auto-enqueues in Focus mode and syncs cleanly.
+        let adhoc = db
+            .create_time_entry(CreateTimeEntryInput {
+                description: "Ad-hoc coding".into(),
+                started_at: 1_700_000_000_000,
+                ended_at: 1_700_000_600_000,
+                ticktick_project_id: None,
+                ticktick_parent_task_id: None,
+                tag_ids: vec![],
+                complete_parent_task: false,
+            })
+            .unwrap();
+        let auto = service.maybe_auto_enqueue_stopped_entry(&adhoc);
+        assert!(auto.is_some());
+        let synced_adhoc = service.sync_single_entry(&adhoc.id).await.unwrap();
+        assert_eq!(synced_adhoc.sync_status, SyncStatus::Synced);
+        assert_eq!(synced_adhoc.ticktick_subtask_id.as_deref(), Some("focus-adhoc"));
+
+        // 2. If parent completion fails after focus creation, retry MUST NOT create a duplicate focus.
+        let linked = db
+            .create_time_entry(CreateTimeEntryInput {
+                description: "Linked focus".into(),
+                started_at: 1_700_001_000_000,
+                ended_at: 1_700_001_600_000,
+                ticktick_project_id: None,
+                ticktick_parent_task_id: Some("task-9".into()),
+                tag_ids: vec![],
+                complete_parent_task: true,
+            })
+            .unwrap();
+        service.enqueue_entry_sync(&linked.id, None).unwrap();
+        let first_attempt = service.sync_single_entry(&linked.id).await.unwrap();
+        assert_eq!(first_attempt.sync_status, SyncStatus::Failed);
+        assert_eq!(first_attempt.ticktick_subtask_id.as_deref(), Some("focus-linked"));
+        assert_eq!(create_calls.load(Ordering::SeqCst), 2);
+
+        let batch = service.retry_failed_syncs().await.unwrap();
+        assert_eq!(batch.synced, 1);
+        assert_eq!(create_calls.load(Ordering::SeqCst), 2); // No duplicate focus record!
     }
 }

@@ -67,6 +67,7 @@ import type {
   SaveOAuthConfigInput,
   ShortcutStatus,
   StartTimerInput,
+  SyncMode,
   Tag,
   TickTickConnectionStatus,
   TickTickProject,
@@ -386,11 +387,20 @@ export default function App() {
     await toggleMiniTimer();
   }
 
-  async function handleRequestTickTickSync(entry: TimeEntry) {
+  async function handleRequestTickTickSync(entry: TimeEntry, syncMode?: SyncMode) {
     try {
-      await enqueueTickTickSync(entry.id);
+      const queued = await enqueueTickTickSync(entry.id, syncMode ?? null);
       await refresh();
-      showToast(ticktickStatus?.connected ? "TickTick 동기화 등록됨" : "대기 큐 저장됨");
+      const isFocus = (syncMode ?? queued.syncMode ?? settings?.syncMode) === "focus";
+      showToast(
+        ticktickStatus?.connected
+          ? isFocus
+            ? "TickTick Focus 등록됨"
+            : "TickTick 동기화 등록됨"
+          : isFocus
+            ? "Focus 대기 큐 저장됨"
+            : "대기 큐 저장됨",
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     }
@@ -582,6 +592,7 @@ export default function App() {
               tasks={tasks}
               tags={tags}
               ticktickConnected={ticktickStatus?.connected ?? false}
+              defaultSyncMode={settings?.syncMode ?? "subtask"}
               onStartSimilar={handleStartSimilar}
               onCreateManual={async (input) => {
                 await handleCreateEntry(input);
@@ -612,6 +623,7 @@ export default function App() {
               status={status}
               minDurationMs={settings?.timelineMinDurationMs ?? 0}
               excludedProcesses={settings?.excludedProcesses ?? []}
+              defaultSyncMode={settings?.syncMode ?? "subtask"}
               onRefresh={refresh}
               onExcludeProcess={handleExcludeProcess}
               onCreateEntry={handleCreateEntry}

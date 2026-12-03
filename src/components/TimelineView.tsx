@@ -5,6 +5,7 @@ import {
   ChevronRight,
   CloudUpload,
   EyeOff,
+  Flame,
   RefreshCw,
   Trash2,
   X,
@@ -45,6 +46,7 @@ import type {
   ActivityLog,
   CreateTimeEntryInput,
   PlatformStatus,
+  SyncMode,
   Tag,
   TickTickProject,
   TickTickTask,
@@ -67,6 +69,7 @@ interface TimelineViewProps {
   status: PlatformStatus | null;
   minDurationMs: number;
   excludedProcesses: string[];
+  defaultSyncMode: SyncMode;
   onRefresh: () => Promise<void>;
   onExcludeProcess: (processName: string) => Promise<void>;
   onCreateEntry: (input: CreateTimeEntryInput) => Promise<TimeEntry>;
@@ -74,7 +77,7 @@ interface TimelineViewProps {
   onDeleteEntry: (id: string) => Promise<void>;
   onCreateTag: (name: string, color?: string | null) => Promise<Tag>;
   onDeleteTag: (id: string) => Promise<void>;
-  onRequestTickTickSync: (entry: TimeEntry) => Promise<void> | void;
+  onRequestTickTickSync: (entry: TimeEntry, syncMode?: SyncMode) => Promise<void> | void;
 }
 
 interface DragBand {
@@ -116,6 +119,7 @@ export function TimelineView({
   status,
   minDurationMs,
   excludedProcesses,
+  defaultSyncMode,
   onRefresh,
   onExcludeProcess,
   onCreateEntry,
@@ -154,7 +158,9 @@ export function TimelineView({
   const [entryEditStartHm, setEntryEditStartHm] = useState("");
   const [entryEditEndHm, setEntryEditEndHm] = useState("");
   const [entryEditProjectId, setEntryEditProjectId] = useState<string | null>(null);
+  const [entryEditTaskId, setEntryEditTaskId] = useState<string | null>(null);
   const [entryEditTagIds, setEntryEditTagIds] = useState<string[]>([]);
+  const [entryEditCompleteParent, setEntryEditCompleteParent] = useState(false);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const autoTrackRef = useRef<HTMLDivElement>(null);
@@ -304,7 +310,9 @@ export function TimelineView({
     setEntryEditStartHm(formatTimeHm(inspectedEntry.startedAt));
     setEntryEditEndHm(inspectedEntry.endedAt !== null ? formatTimeHm(inspectedEntry.endedAt) : "");
     setEntryEditProjectId(inspectedEntry.ticktickProjectId);
+    setEntryEditTaskId(inspectedEntry.ticktickParentTaskId);
     setEntryEditTagIds([...inspectedEntry.tagIds]);
+    setEntryEditCompleteParent(inspectedEntry.completeParentTask);
   }, [inspectedEntry]);
 
   function tsToY(ts: number): number {
@@ -460,7 +468,10 @@ export function TimelineView({
     setHoveredState({ block, anchorTopPx, viewportHeightPx });
   }
 
-  async function handleConvertSelection(pushToTickTick: boolean) {
+  const preferredTaskSyncMode: SyncMode =
+    defaultSyncMode === "fallback_list" ? "fallback_list" : "subtask";
+
+  async function handleConvertSelection(syncMode: SyncMode | null) {
     if (!activeSelectionRange || saving) return;
     const startTs = applyTimeInputToDate(dayStartMs, draftStartHm);
     const endTs = applyTimeInputToDate(dayStartMs, draftEndHm);
@@ -485,8 +496,8 @@ export function TimelineView({
         tagIds: draftTagIds,
         completeParentTask: draftTaskId ? draftCompleteParent : false,
       });
-      if (pushToTickTick) {
-        await onRequestTickTickSync(created);
+      if (syncMode) {
+        await onRequestTickTickSync(created, syncMode);
       }
       clearSelection();
     } finally {
@@ -494,7 +505,7 @@ export function TimelineView({
     }
   }
 
-  async function handleSaveInspectedEntry(pushToTickTick = false) {
+  async function handleSaveInspectedEntry(syncMode: SyncMode | null = null) {
     if (!inspectedEntry) return;
     const nextStart = applyTimeInputToDate(inspectedEntry.startedAt, entryEditStartHm);
     if (nextStart === null) return;
@@ -509,10 +520,12 @@ export function TimelineView({
       startedAt: nextStart,
       endedAt: nextEnd,
       ticktickProjectId: entryEditProjectId,
+      ticktickParentTaskId: entryEditTaskId,
       tagIds: entryEditTagIds,
+      completeParentTask: entryEditTaskId ? entryEditCompleteParent : false,
     });
-    if (pushToTickTick) {
-      await onRequestTickTickSync(inspectedEntry);
+    if (syncMode) {
+      await onRequestTickTickSync(inspectedEntry, syncMode);
     }
     setInspectedEntryId(null);
   }
@@ -1071,18 +1084,28 @@ export function TimelineView({
                                 <span>{project.name}</span>
                               </span>
                             )}
-                            {item.entry.syncStatus !== "local" && (
-                              <span
-                                title={item.entry.syncStatus}
-                                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                                  item.entry.syncStatus === "synced"
-                                    ? "bg-emerald-400"
-                                    : item.entry.syncStatus === "pending"
-                                      ? "bg-amber-400"
-                                      : "bg-rose-400"
-                                }`}
-                              />
-                            )}
+                            {item.entry.syncStatus !== "local" &&
+                              (item.entry.syncMode === "focus" &&
+                              item.entry.syncStatus === "synced" ? (
+                                <span title="TickTick Focus 동기화 완료">
+                                  <Flame className="h-3 w-3 shrink-0 text-amber-400" />
+                                </span>
+                              ) : (
+                                <span
+                                  title={
+                                    item.entry.syncMode === "focus"
+                                      ? `Focus · ${item.entry.syncStatus}`
+                                      : item.entry.syncStatus
+                                  }
+                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                    item.entry.syncStatus === "synced"
+                                      ? "bg-emerald-400"
+                                      : item.entry.syncStatus === "pending"
+                                        ? "bg-amber-400"
+                                        : "bg-rose-400"
+                                  }`}
+                                />
+                              ))}
                           </div>
                         )}
                       </button>
@@ -1312,24 +1335,38 @@ export function TimelineView({
 
                   {draftError && <p className="text-xs text-rose-400">{draftError}</p>}
 
-                  <div className="grid grid-cols-2 gap-2 pt-1">
+                  <div className="space-y-2 pt-1">
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void handleConvertSelection(null)}
+                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-indigo-500 px-3 text-xs font-semibold text-white transition-colors hover:bg-indigo-400 disabled:opacity-50"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        저장
+                      </button>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void handleConvertSelection("focus")}
+                        title="TickTick 타임라인 Focus(타이밍) 기록으로 등록"
+                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-amber-500/15 px-3 text-xs font-semibold text-amber-300 ring-1 ring-inset ring-amber-500/35 transition-colors hover:bg-amber-500/25 disabled:opacity-50"
+                      >
+                        <Flame className="h-3.5 w-3.5" />
+                        Focus 등록
+                      </button>
+                    </div>
                     <button
                       type="button"
                       disabled={saving}
-                      onClick={() => void handleConvertSelection(false)}
-                      className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-indigo-500 px-3 text-xs font-semibold text-white transition-colors hover:bg-indigo-400 disabled:opacity-50"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                      저장
-                    </button>
-                    <button
-                      type="button"
-                      disabled={saving}
-                      onClick={() => void handleConvertSelection(true)}
-                      className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-emerald-500/15 px-3 text-xs font-medium text-emerald-300 ring-1 ring-inset ring-emerald-500/30 transition-colors hover:bg-emerald-500/25 disabled:opacity-50"
+                      onClick={() => void handleConvertSelection(preferredTaskSyncMode)}
+                      className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-500/10 px-3 text-[11.5px] font-medium text-emerald-300 ring-1 ring-inset ring-emerald-500/25 transition-colors hover:bg-emerald-500/20 disabled:opacity-50"
                     >
                       <CloudUpload className="h-3.5 w-3.5" />
-                      TickTick
+                      {preferredTaskSyncMode === "fallback_list"
+                        ? "TickTick 전용 리스트 등록"
+                        : "TickTick 태스크 등록"}
                     </button>
                   </div>
                 </div>
@@ -1401,7 +1438,12 @@ export function TimelineView({
                   <ProjectPicker
                     projects={projects}
                     selectedProjectId={entryEditProjectId}
-                    onChange={setEntryEditProjectId}
+                    onChange={(pid) => {
+                      setEntryEditProjectId(pid);
+                      if (entryEditTaskId && pid && taskMap.get(entryEditTaskId)?.projectId !== pid) {
+                        setEntryEditTaskId(null);
+                      }
+                    }}
                     compact
                     align="left"
                   />
@@ -1433,32 +1475,104 @@ export function TimelineView({
                   </div>
                 )}
 
-                <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await onDeleteEntry(inspectedEntry.id);
-                      setInspectedEntryId(null);
+                <div className="relative flex items-center">
+                  <CheckSquare className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-indigo-400/80" />
+                  <select
+                    value={entryEditTaskId ?? ""}
+                    onChange={(e) => {
+                      const taskId = e.target.value || null;
+                      setEntryEditTaskId(taskId);
+                      if (taskId) {
+                        const task = taskMap.get(taskId);
+                        if (task) {
+                          setEntryEditProjectId(task.projectId);
+                        }
+                      }
                     }}
-                    title="삭제"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-rose-500/15 hover:text-rose-400"
+                    className="h-8 w-full rounded-lg border border-white/[0.08] bg-zinc-950/90 pl-8 pr-2.5 text-xs text-zinc-200 focus:border-indigo-500/70 focus:outline-none"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                  <div className="flex items-center gap-1.5">
-                    {inspectedEntry.endedAt !== null && inspectedEntry.syncStatus !== "synced" && (
+                    <option value="">TickTick 태스크 없음</option>
+                    {openTasks
+                      .filter((t) => !entryEditProjectId || t.projectId === entryEditProjectId)
+                      .map((task) => {
+                        const p = projectMap.get(task.projectId);
+                        return (
+                          <option key={task.id} value={task.id}>
+                            {p ? `[${p.name}] ` : ""}
+                            {task.title}
+                          </option>
+                        );
+                      })}
+                  </select>
+                </div>
+
+                {entryEditTaskId && (
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-300">
+                    <input
+                      type="checkbox"
+                      checked={entryEditCompleteParent}
+                      onChange={(e) => setEntryEditCompleteParent(e.target.checked)}
+                      className="rounded border-zinc-600 bg-zinc-900 accent-indigo-500"
+                    />
+                    <span>원 태스크 완료</span>
+                  </label>
+                )}
+
+                {inspectedEntry.syncStatus !== "local" && (
+                  <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+                    {inspectedEntry.syncMode === "focus" ? (
+                      <Flame className="h-3.5 w-3.5 text-amber-400" />
+                    ) : (
+                      <CloudUpload className="h-3.5 w-3.5 text-emerald-400" />
+                    )}
+                    <span>
+                      {inspectedEntry.syncMode === "focus" ? "Focus" : "TickTick"} ·{" "}
+                      {inspectedEntry.syncStatus === "synced"
+                        ? "동기화됨"
+                        : inspectedEntry.syncStatus === "pending"
+                          ? "대기 중"
+                          : "실패"}
+                    </span>
+                  </div>
+                )}
+
+                <div className="space-y-2 border-t border-white/[0.06] pt-3">
+                  {inspectedEntry.endedAt !== null && inspectedEntry.syncStatus !== "synced" && (
+                    <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
-                        onClick={() => void handleSaveInspectedEntry(true)}
-                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 text-xs font-medium text-emerald-300 ring-1 ring-inset ring-emerald-500/25 transition-colors hover:bg-emerald-500/25"
+                        onClick={() => void handleSaveInspectedEntry("focus")}
+                        title="TickTick Focus(타이밍) 기록으로 등록"
+                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-amber-500/15 px-2.5 text-xs font-medium text-amber-300 ring-1 ring-inset ring-amber-500/30 transition-colors hover:bg-amber-500/25"
+                      >
+                        <Flame className="h-3.5 w-3.5" />
+                        Focus
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveInspectedEntry(preferredTaskSyncMode)}
+                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 text-xs font-medium text-emerald-300 ring-1 ring-inset ring-emerald-500/25 transition-colors hover:bg-emerald-500/25"
                       >
                         <CloudUpload className="h-3.5 w-3.5" />
-                        TickTick
+                        태스크
                       </button>
-                    )}
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
-                      onClick={() => void handleSaveInspectedEntry(false)}
+                      onClick={async () => {
+                        await onDeleteEntry(inspectedEntry.id);
+                        setInspectedEntryId(null);
+                      }}
+                      title="삭제"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-rose-500/15 hover:text-rose-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveInspectedEntry(null)}
                       className="inline-flex h-8 items-center gap-1 rounded-lg bg-indigo-500 px-3 text-xs font-medium text-white transition-colors hover:bg-indigo-400"
                     >
                       <Check className="h-3.5 w-3.5" />

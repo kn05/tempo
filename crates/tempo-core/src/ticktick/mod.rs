@@ -4,9 +4,10 @@ pub mod secrets;
 pub mod sync;
 
 pub use client::{
-    build_default_http_client, format_ticktick_timestamp, CreateTaskRequest, TaskFilterRequest,
-    TickTickClient, TickTickError, TickTickProjectDataDto, TickTickProjectDto, TickTickTagDto,
-    TickTickTaskDto, TICKTICK_API_BASE,
+    build_default_http_client, format_ticktick_timestamp, CreateFocusRequest, CreateTaskRequest,
+    TaskFilterRequest, TickTickClient, TickTickError, TickTickFocusDto, TickTickProjectDataDto,
+    TickTickProjectDto, TickTickTagDto, TickTickTaskDto, TICKTICK_API_BASE,
+    TICKTICK_FOCUS_TYPE_POMODORO, TICKTICK_FOCUS_TYPE_TIMING,
 };
 pub use oauth::{
     build_authorize_url, compute_s256_challenge, exchange_authorization_code, format_redirect_uri,

@@ -15,6 +15,7 @@ import type {
   SaveOAuthConfigInput,
   ShortcutStatus,
   StartTimerInput,
+  SyncMode,
   Tag,
   TickTickAuthMethod,
   TickTickConnectionStatus,
@@ -842,7 +843,7 @@ export async function stopTimer(): Promise<TimeEntry | null> {
     stopped &&
     state.settings.autoSyncOnStop &&
     state.ticktickAuth.connected &&
-    (stopped as TimeEntry).ticktickParentTaskId
+    (state.settings.syncMode === "focus" || (stopped as TimeEntry).ticktickParentTaskId)
   ) {
     return enqueueTickTickSync((stopped as TimeEntry).id);
   }
@@ -1514,7 +1515,9 @@ function flushPreviewEntries(entryIds?: Set<string>): TickTickSyncBatchResult {
       ...entry,
       syncStatus: "synced" as const,
       syncError: null,
-      ticktickSubtaskId: entry.ticktickSubtaskId ?? `tt-preview-${entry.id.slice(0, 8)}`,
+      ticktickSubtaskId:
+        entry.ticktickSubtaskId ??
+        `${entry.syncMode === "focus" ? "tt-focus" : "tt-preview"}-${entry.id.slice(0, 8)}`,
       updatedAt: now,
     };
   });
@@ -1539,9 +1542,15 @@ function flushPreviewEntries(entryIds?: Set<string>): TickTickSyncBatchResult {
   };
 }
 
-export async function enqueueTickTickSync(entryId: string): Promise<TimeEntry> {
+export async function enqueueTickTickSync(
+  entryId: string,
+  syncMode?: SyncMode | null,
+): Promise<TimeEntry> {
   if (isTauriRuntime()) {
-    return invoke<TimeEntry>("enqueue_ticktick_sync", { entryId });
+    return invoke<TimeEntry>("enqueue_ticktick_sync", {
+      entryId,
+      syncMode: syncMode ?? null,
+    });
   }
   const state = getPreviewState();
   const target = state.entries.find((e) => e.id === entryId);
@@ -1551,10 +1560,13 @@ export async function enqueueTickTickSync(entryId: string): Promise<TimeEntry> {
   }
   if (target.syncStatus === "synced") return target;
 
-  const effectiveMode =
-    state.settings.syncMode === "subtask" && target.ticktickParentTaskId
-      ? "subtask"
-      : "fallback_list";
+  const requestedMode = syncMode ?? state.settings.syncMode;
+  const effectiveMode: SyncMode =
+    requestedMode === "focus"
+      ? "focus"
+      : requestedMode === "subtask" && target.ticktickParentTaskId
+        ? "subtask"
+        : "fallback_list";
   const queued: TimeEntry = {
     ...target,
     syncMode: target.ticktickSubtaskId ? target.syncMode ?? effectiveMode : effectiveMode,

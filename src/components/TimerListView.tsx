@@ -5,6 +5,7 @@ import {
   CheckSquare,
   Clock,
   CloudUpload,
+  Flame,
   Pencil,
   Play,
   Plus,
@@ -23,6 +24,7 @@ import {
 } from "../lib/time";
 import type {
   CreateTimeEntryInput,
+  SyncMode,
   SyncStatus,
   Tag,
   TickTickProject,
@@ -39,13 +41,14 @@ interface TimerListViewProps {
   tasks: TickTickTask[];
   tags: Tag[];
   ticktickConnected?: boolean;
+  defaultSyncMode?: SyncMode;
   onStartSimilar: (entry: TimeEntry) => Promise<void>;
   onCreateManual: (input: CreateTimeEntryInput) => Promise<void>;
   onUpdateEntry: (id: string, input: UpdateTimeEntryInput) => Promise<void>;
   onDeleteEntry: (id: string) => Promise<void>;
   onCreateTag: (name: string, color?: string | null) => Promise<Tag>;
   onDeleteTag: (id: string) => Promise<void>;
-  onRequestTickTickSync: (entry: TimeEntry) => Promise<void> | void;
+  onRequestTickTickSync: (entry: TimeEntry, syncMode?: SyncMode) => Promise<void> | void;
   onRetryFailedSyncs?: () => Promise<void>;
   onProcessSyncQueue?: () => Promise<void>;
 }
@@ -74,6 +77,7 @@ export function TimerListView({
   tasks,
   tags,
   ticktickConnected = false,
+  defaultSyncMode = "subtask",
   onStartSimilar,
   onCreateManual,
   onUpdateEntry,
@@ -805,16 +809,27 @@ export function TimerListView({
 
                       {/* Right: Sync Status, Time Range <-> Hover Actions, Anchored Duration */}
                       <div className="flex shrink-0 items-center gap-3">
-                        <div className="relative flex h-7 min-w-[116px] items-center justify-end">
+                        <div className="relative flex h-7 min-w-[144px] items-center justify-end">
                           {/* At rest: sync indicator + time range */}
                           <div className="flex items-center gap-2.5 transition-opacity group-focus-within:opacity-0 group-hover:opacity-0">
-                            {entry.syncStatus === "synced" && (
-                              <span title="TickTick 동기화 완료">
-                                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400/80" />
-                              </span>
-                            )}
+                            {entry.syncStatus === "synced" &&
+                              (entry.syncMode === "focus" ? (
+                                <span title="TickTick Focus 동기화 완료">
+                                  <Flame className="h-3.5 w-3.5 text-amber-400/90" />
+                                </span>
+                              ) : (
+                                <span title="TickTick 동기화 완료">
+                                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400/80" />
+                                </span>
+                              ))}
                             {entry.syncStatus === "pending" && (
-                              <span title="동기화 대기 중">
+                              <span
+                                title={
+                                  entry.syncMode === "focus"
+                                    ? "Focus 동기화 대기 중"
+                                    : "동기화 대기 중"
+                                }
+                              >
                                 <Clock className="h-3.5 w-3.5 text-amber-400/90" />
                               </span>
                             )}
@@ -841,28 +856,51 @@ export function TimerListView({
                             </button>
 
                             {!isRunning && entry.syncStatus !== "synced" && (
-                              <button
-                                type="button"
-                                onClick={() => void onRequestTickTickSync(entry)}
-                                title={
-                                  entry.syncStatus === "failed"
-                                    ? "동기화 재시도"
-                                    : "TickTick 동기화"
-                                }
-                                className={`rounded-md p-1.5 transition-colors ${
-                                  entry.syncStatus === "failed"
-                                    ? "text-rose-400 hover:bg-rose-500/15"
-                                    : entry.syncStatus === "pending"
-                                      ? "text-amber-300 hover:bg-amber-500/15"
-                                      : "text-zinc-400 hover:bg-emerald-500/15 hover:text-emerald-300"
-                                }`}
-                              >
-                                {entry.syncStatus === "failed" ? (
-                                  <RotateCw className="h-3.5 w-3.5" />
-                                ) : (
-                                  <CloudUpload className="h-3.5 w-3.5" />
+                              <>
+                                {entry.syncStatus !== "failed" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void onRequestTickTickSync(entry, "focus")}
+                                    title="TickTick Focus로 등록"
+                                    className="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-amber-500/15 hover:text-amber-300"
+                                  >
+                                    <Flame className="h-3.5 w-3.5" />
+                                  </button>
                                 )}
-                              </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void onRequestTickTickSync(
+                                      entry,
+                                      entry.syncStatus === "failed"
+                                        ? undefined
+                                        : defaultSyncMode === "fallback_list"
+                                          ? "fallback_list"
+                                          : "subtask",
+                                    )
+                                  }
+                                  title={
+                                    entry.syncStatus === "failed"
+                                      ? "동기화 재시도"
+                                      : defaultSyncMode === "fallback_list"
+                                        ? "TickTick 전용 리스트 등록"
+                                        : "TickTick 태스크 등록"
+                                  }
+                                  className={`rounded-md p-1.5 transition-colors ${
+                                    entry.syncStatus === "failed"
+                                      ? "text-rose-400 hover:bg-rose-500/15"
+                                      : entry.syncStatus === "pending"
+                                        ? "text-amber-300 hover:bg-amber-500/15"
+                                        : "text-zinc-400 hover:bg-emerald-500/15 hover:text-emerald-300"
+                                  }`}
+                                >
+                                  {entry.syncStatus === "failed" ? (
+                                    <RotateCw className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <CloudUpload className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                              </>
                             )}
 
                             <button

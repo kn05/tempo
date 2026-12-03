@@ -97,6 +97,7 @@ impl SyncStatus {
 pub enum SyncMode {
     Subtask,
     FallbackList,
+    Focus,
 }
 
 impl Default for SyncMode {
@@ -110,12 +111,14 @@ impl SyncMode {
         match self {
             Self::Subtask => "subtask",
             Self::FallbackList => "fallback_list",
+            Self::Focus => "focus",
         }
     }
 
     pub fn from_db(value: &str) -> Self {
         match value {
             "fallback_list" => Self::FallbackList,
+            "focus" => Self::Focus,
             _ => Self::Subtask,
         }
     }

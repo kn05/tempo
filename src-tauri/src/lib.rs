@@ -15,7 +15,7 @@ use tempo_core::{
     CreateTimeEntryInput, CredentialManager, Database, DiscoverableApp, IdleDetector,
     IdleResolutionInput, IdleResolutionResult, IdleReturnPrompt, OAuthLoginStartResult,
     ParsedQuickEntry, PresenceOverride, SaveOAuthConfigInput, ShortcutStatus, StartTimerInput,
-    SyncStatus, SyncWorkerHandle, Tag, TickTickConnectionStatus, TickTickProject,
+    SyncMode, SyncStatus, SyncWorkerHandle, Tag, TickTickConnectionStatus, TickTickProject,
     TickTickPullResult, TickTickService, TickTickSyncBatchResult, TickTickTask, TimeEntry,
     UpdateTimeEntryInput, DEFAULT_SYNC_WORKER_INTERVAL_SECS,
 };
@@ -603,10 +603,11 @@ fn enqueue_ticktick_sync(
     app: AppHandle,
     state: State<'_, AppState>,
     entry_id: String,
+    sync_mode: Option<SyncMode>,
 ) -> Result<TimeEntry, String> {
     let entry = state
         .ticktick
-        .enqueue_entry_sync(&entry_id)
+        .enqueue_entry_sync(&entry_id, sync_mode)
         .map_err(|e| e.to_string())?;
     let _ = app.emit(EVENT_ENTRIES_CHANGED, ());
     let _ = app.emit(EVENT_TICKTICK_CHANGED, ());

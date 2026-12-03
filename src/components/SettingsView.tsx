@@ -495,6 +495,17 @@ export function SettingsView({
                 >
                   전용 리스트
                 </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeDraft({ ...draft, syncMode: "focus" })}
+                  className={`h-7 rounded-md px-3 font-medium transition-colors ${
+                    draft.syncMode === "focus"
+                      ? "bg-amber-500/20 text-amber-200"
+                      : "text-zinc-500 hover:text-zinc-300"
+                  }`}
+                >
+                  포커스
+                </button>
               </div>
             </div>
 

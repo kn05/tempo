@@ -100,6 +100,31 @@ def build_subtask_payload(
     }
 
 
+def build_focus_payload(
+    *,
+    started_at: dt.datetime,
+    ended_at: dt.datetime,
+    focus_type: int = 1,
+    task_id: str | None = None,
+    note: str | None = None,
+) -> dict[str, Any]:
+    start_sec = int(started_at.timestamp())
+    end_sec = max(start_sec + 1, int(ended_at.timestamp()))
+    start_dt = dt.datetime.fromtimestamp(start_sec, tz=dt.timezone.utc)
+    end_dt = dt.datetime.fromtimestamp(end_sec, tz=dt.timezone.utc)
+    payload: dict[str, Any] = {
+        "type": focus_type,
+        "startTime": format_ticktick_dt(start_dt),
+        "endTime": format_ticktick_dt(end_dt),
+        "duration": end_sec - start_sec,
+    }
+    if task_id:
+        payload["taskId"] = task_id
+    if note:
+        payload["note"] = note
+    return payload
+
+
 class TickTickHttpClient:
     def __init__(self, token: str, base_url: str = API_BASE) -> None:
         self.token = token
@@ -406,6 +431,46 @@ def run_write_poc(
     return 0 if (parent_id_supported and comp_status in (200, 204)) else 2
 
 
+def run_focus_poc(
+    client: TickTickHttpClient,
+    *,
+    focus_type: int,
+    task_id: str | None,
+    cleanup: bool,
+) -> int:
+    print(f"\n=== 5. Focus Record Write PoC (POST /open/v1/focus, type={focus_type}) ===")
+    now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+    started_at = now - dt.timedelta(minutes=20)
+    payload = build_focus_payload(
+        started_at=started_at,
+        ended_at=now,
+        focus_type=focus_type,
+        task_id=task_id,
+        note="Created by tempo Focus PoC",
+    )
+    c_status, created = client.request("POST", "/focus", payload)
+    if c_status not in (200, 201) or not isinstance(created, dict) or not created.get("id"):
+        print(f"[FAIL] Could not create focus record (HTTP {c_status}): {created}")
+        return 1
+    focus_id = str(created["id"])
+    created_type = int(created.get("type", focus_type))
+    print(f"[OK] Created focus record: id={focus_id}, type={created_type}, duration={created.get('duration')}")
+
+    g_status, fetched = client.request("GET", f"/focus/{focus_id}?type={created_type}")
+    print(f"[INFO] Re-fetched focus (HTTP {g_status}): {json.dumps(fetched, ensure_ascii=False)}")
+
+    if cleanup:
+        d_status, d_body = client.request("DELETE", f"/focus/{focus_id}?type={created_type}")
+        print(f"[Cleanup] DELETE focus ({focus_id}): HTTP {d_status} {d_body or ''}")
+    else:
+        print(
+            "\n[Next Step] Open TickTick Focus Timeline to verify the record appears visually.\n"
+            f"  Delete when done: DELETE /open/v1/focus/{focus_id}?type={created_type}"
+        )
+
+    return 0 if g_status == 200 else 2
+
+
 def run_self_test() -> int:
     sample_start = dt.datetime(2026, 11, 24, 9, 0, 0, tzinfo=dt.timezone.utc)
     sample_end = dt.datetime(2026, 11, 24, 9, 30, 0, tzinfo=dt.timezone.utc)
@@ -424,7 +489,22 @@ def run_self_test() -> int:
     assert payload["startDate"] == "2026-11-24T09:00:00+0000"
     assert payload["dueDate"] == "2026-11-24T09:30:00+0000"
     assert payload["isAllDay"] is False
-    print("[SELF-TEST OK] Date formatting and subtask payload assertions passed.")
+
+    focus_payload = build_focus_payload(
+        started_at=sample_start,
+        ended_at=sample_end,
+        focus_type=1,
+        task_id="task-456",
+        note="Timeline focus test",
+    )
+    assert focus_payload["type"] == 1
+    assert focus_payload["taskId"] == "task-456"
+    assert focus_payload["note"] == "Timeline focus test"
+    assert focus_payload["startTime"] == "2026-11-24T09:00:00+0000"
+    assert focus_payload["endTime"] == "2026-11-24T09:30:00+0000"
+    assert focus_payload["duration"] == 1800
+
+    print("[SELF-TEST OK] Date formatting, subtask, and focus payload assertions passed.")
     return 0
 
 
@@ -436,6 +516,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--client-secret", help="TickTick OAuth2 client_secret")
     parser.add_argument("--port", type=int, default=DEFAULT_CALLBACK_PORT, help="Local OAuth2 callback port")
     parser.add_argument("--run-write-test", action="store_true", help="Create temporary parent + completed subtask to verify parentId")
+    parser.add_argument("--run-focus-test", action="store_true", help="Create temporary focus record via POST /open/v1/focus")
+    parser.add_argument("--focus-type", type=int, default=1, choices=[0, 1], help="Focus type for --run-focus-test (0=Pomodoro, 1=Timing)")
+    parser.add_argument("--focus-task-id", help="Optional taskId to attach in --run-focus-test")
     parser.add_argument("--project-id", help="Target projectId for --run-write-test (defaults to first open project)")
     parser.add_argument("--time-zone", default="Asia/Seoul", help="IANA timezone for PoC tasks (default: Asia/Seoul)")
     parser.add_argument("--cleanup", action="store_true", help="Delete temporary PoC tasks right after testing")
@@ -470,6 +553,16 @@ def main() -> int:
 
     projects = run_read_probes(client)
 
+    if args.run_focus_test:
+        rc = run_focus_poc(
+            client,
+            focus_type=args.focus_type,
+            task_id=args.focus_task_id,
+            cleanup=args.cleanup,
+        )
+        if rc != 0:
+            return rc
+
     if args.run_write_test:
         target_project = args.project_id
         if not target_project:
@@ -480,7 +573,8 @@ def main() -> int:
             print(f"[INFO] Auto-selected first open project: {open_projects[0].get('name')!r} ({target_project})")
         return run_write_poc(client, target_project, args.cleanup, args.time_zone)
 
-    print("\nRead-only probes complete. Pass --run-write-test to verify subtask `parentId` + 2-step completion.")
+    if not args.run_focus_test:
+        print("\nRead-only probes complete. Pass --run-write-test or --run-focus-test to verify write endpoints.")
     return 0
 
 

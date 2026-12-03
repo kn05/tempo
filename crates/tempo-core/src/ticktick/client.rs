@@ -6,6 +6,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
 pub const TICKTICK_API_BASE: &str = "https://api.ticktick.com/open/v1";
+pub const TICKTICK_FOCUS_TYPE_POMODORO: i32 = 0;
+pub const TICKTICK_FOCUS_TYPE_TIMING: i32 = 1;
 
 fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
@@ -206,6 +208,44 @@ pub struct TaskFilterRequest {
     pub start_date: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub end_date: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateFocusRequest {
+    #[serde(rename = "type")]
+    pub focus_type: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub start_time: String,
+    pub end_time: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pause_duration: Option<i32>,
+    pub duration: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TickTickFocusDto {
+    pub id: String,
+    #[serde(rename = "type", default)]
+    pub focus_type: Option<i32>,
+    #[serde(default)]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub status: Option<i32>,
+    #[serde(default)]
+    pub start_time: Option<String>,
+    #[serde(default)]
+    pub end_time: Option<String>,
+    #[serde(default)]
+    pub pause_duration: Option<i32>,
+    #[serde(default)]
+    pub duration: Option<i64>,
 }
 
 /// Formats a Unix millisecond timestamp into TickTick's expected `yyyy-MM-dd'T'HH:mm:ss+0000` string.
@@ -417,6 +457,76 @@ impl TickTickClient {
         Ok(())
     }
 
+    pub async fn create_focus(
+        &self,
+        payload: &CreateFocusRequest,
+    ) -> Result<TickTickFocusDto, TickTickError> {
+        let resp = self
+            .http
+            .post(format!("{}/focus", self.base_url))
+            .bearer_auth(&self.access_token)
+            .json(payload)
+            .send()
+            .await?;
+        Self::decode_json(resp).await
+    }
+
+    pub async fn get_focus(
+        &self,
+        focus_id: &str,
+        focus_type: i32,
+    ) -> Result<TickTickFocusDto, TickTickError> {
+        let resp = self
+            .http
+            .get(format!("{}/focus/{focus_id}", self.base_url))
+            .query(&[("type", focus_type)])
+            .bearer_auth(&self.access_token)
+            .send()
+            .await?;
+        Self::decode_json(resp).await
+    }
+
+    pub async fn list_focuses(
+        &self,
+        from: &str,
+        to: &str,
+        focus_type: Option<i32>,
+    ) -> Result<Vec<TickTickFocusDto>, TickTickError> {
+        let mut req = self
+            .http
+            .get(format!("{}/focus", self.base_url))
+            .query(&[("from", from), ("to", to)])
+            .bearer_auth(&self.access_token);
+        if let Some(ft) = focus_type {
+            req = req.query(&[("type", ft)]);
+        }
+        let resp = req.send().await?;
+        Self::decode_json(resp).await
+    }
+
+    pub async fn delete_focus(
+        &self,
+        focus_id: &str,
+        focus_type: i32,
+    ) -> Result<(), TickTickError> {
+        let resp = self
+            .http
+            .delete(format!("{}/focus/{focus_id}", self.base_url))
+            .query(&[("type", focus_type)])
+            .bearer_auth(&self.access_token)
+            .send()
+            .await?;
+        let status = resp.status();
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(TickTickError::Api {
+                status: status.as_u16(),
+                body,
+            });
+        }
+        Ok(())
+    }
+
     async fn decode_json<T: for<'de> Deserialize<'de>>(
         resp: reqwest::Response,
     ) -> Result<T, TickTickError> {
@@ -513,5 +623,34 @@ mod tests {
         assert_eq!(move_val["fromProjectId"], "proj-1");
         assert_eq!(move_val["toProjectId"], "proj-2");
         assert_eq!(move_val["taskId"], "task-1");
+    }
+
+    #[test]
+    fn serializes_focus_timing_request_and_deserializes_response() {
+        let req = CreateFocusRequest {
+            focus_type: TICKTICK_FOCUS_TYPE_TIMING,
+            task_id: Some("task-42".into()),
+            note: Some("Timeline focus block".into()),
+            start_time: "2026-12-03T09:00:00+0000".into(),
+            end_time: "2026-12-03T09:35:00+0000".into(),
+            pause_duration: None,
+            duration: 2100,
+        };
+        let value = serde_json::to_value(&req).unwrap();
+        assert_eq!(value["type"], 1);
+        assert_eq!(value["taskId"], "task-42");
+        assert_eq!(value["note"], "Timeline focus block");
+        assert_eq!(value["startTime"], "2026-12-03T09:00:00+0000");
+        assert_eq!(value["endTime"], "2026-12-03T09:35:00+0000");
+        assert_eq!(value["duration"], 2100);
+        assert!(value.get("pauseDuration").is_none());
+
+        let dto: TickTickFocusDto = serde_json::from_str(
+            r#"{"id":"focus-1","type":1,"taskId":"task-42","note":"Timeline focus block","status":2,"duration":2100}"#,
+        )
+        .unwrap();
+        assert_eq!(dto.id, "focus-1");
+        assert_eq!(dto.focus_type, Some(1));
+        assert_eq!(dto.duration, Some(2100));
     }
 }

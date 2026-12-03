@@ -1,6 +1,6 @@
 export type SyncStatus = "local" | "pending" | "synced" | "failed";
 
-export type SyncMode = "subtask" | "fallback_list";
+export type SyncMode = "subtask" | "fallback_list" | "focus";
 
 export type NavTab = "timer" | "timeline" | "ticktick" | "settings";
 
