@@ -12,7 +12,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::models::{
-    ActivityLog, AppSettings, CreateTimeEntryInput, DiscoverableApp, IdleResolutionAction,
+    ActivityLog, AppSettings, AppTheme, CreateTimeEntryInput, DiscoverableApp, IdleResolutionAction,
     IdleResolutionInput, IdleResolutionResult, NewActivityLog, StartTimerInput, SyncMode,
     SyncStatus, Tag, TickTickProject, TickTickSyncQueueSummary, TickTickTask, TimeEntry,
     UpdateTimeEntryInput,
@@ -61,6 +61,7 @@ const SETTING_AUTO_SYNC_ON_STOP: &str = "auto_sync_on_stop";
 const SETTING_TICKTICK_TIME_ZONE: &str = "ticktick_time_zone";
 const SETTING_TICKTICK_OAUTH_CLIENT_ID: &str = "ticktick_oauth_client_id";
 const SETTING_TICKTICK_OAUTH_REDIRECT_PORT: &str = "ticktick_oauth_redirect_port";
+const SETTING_THEME: &str = "theme";
 
 pub const SETTING_TICKTICK_LAST_PULL_AT: &str = "ticktick_last_pull_at";
 pub const SETTING_TICKTICK_LAST_SYNC_ERROR: &str = "ticktick_last_sync_error";
@@ -215,6 +216,9 @@ impl Database {
         if let Some(v) = Self::decode_setting::<u16>(&map, SETTING_TICKTICK_OAUTH_REDIRECT_PORT)? {
             settings.ticktick_oauth_redirect_port = v;
         }
+        if let Some(v) = Self::decode_setting::<AppTheme>(&map, SETTING_THEME)? {
+            settings.theme = v;
+        }
 
         Ok(settings.sanitized())
     }
@@ -289,6 +293,7 @@ impl Database {
                 SETTING_TICKTICK_OAUTH_REDIRECT_PORT,
                 serde_json::to_string(&clean.ticktick_oauth_redirect_port)?,
             ),
+            (SETTING_THEME, serde_json::to_string(&clean.theme)?),
         ];
 
         let mut conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
@@ -2126,6 +2131,7 @@ mod tests {
                 ticktick_time_zone: Some(" Asia/Seoul ".into()),
                 ticktick_oauth_client_id: Some(" client-id-123 ".into()),
                 ticktick_oauth_redirect_port: 19000,
+                theme: AppTheme::Light,
             })
             .unwrap();
 
@@ -2142,6 +2148,7 @@ mod tests {
             Some("client-id-123")
         );
         assert_eq!(updated.ticktick_oauth_redirect_port, 19000);
+        assert_eq!(updated.theme, AppTheme::Light);
         assert_eq!(db.get_settings().unwrap(), updated);
     }
 

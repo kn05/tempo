@@ -65,10 +65,10 @@ interface EditDraft {
 
 const SYNC_FILTER_OPTIONS: { id: SyncStatus | "all"; label: string; dotClass?: string }[] = [
   { id: "all", label: "전체" },
-  { id: "local", label: "로컬", dotClass: "bg-zinc-500" },
-  { id: "pending", label: "대기", dotClass: "bg-amber-400" },
-  { id: "synced", label: "완료", dotClass: "bg-emerald-400" },
-  { id: "failed", label: "실패", dotClass: "bg-rose-400" },
+  { id: "local", label: "로컬", dotClass: "bg-fg-faint" },
+  { id: "pending", label: "대기", dotClass: "bg-amber-500 dark:bg-amber-400" },
+  { id: "synced", label: "완료", dotClass: "bg-emerald-500 dark:bg-emerald-400" },
+  { id: "failed", label: "실패", dotClass: "bg-rose-500 dark:bg-rose-400" },
 ];
 
 export function TimerListView({
@@ -280,10 +280,10 @@ export function TimerListView({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-wrap items-baseline gap-4">
           <div>
-            <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+            <div className="text-[11px] font-medium uppercase tracking-wider text-fg-muted">
               오늘
             </div>
-            <div className="mt-0.5 font-mono text-2xl font-semibold tracking-tight tabular-nums text-zinc-100">
+            <div className="mt-0.5 font-mono text-2xl font-semibold tracking-tight tabular-nums text-fg">
               {formatDurationHms(todayTotalMs)}
             </div>
           </div>
@@ -293,7 +293,7 @@ export function TimerListView({
               <button
                 type="button"
                 onClick={() => void onProcessSyncQueue()}
-                className="inline-flex h-7 items-center gap-1.5 rounded-full bg-amber-500/12 px-2.5 text-[11px] font-medium text-amber-300 ring-1 ring-inset ring-amber-500/25 transition-colors hover:bg-amber-500/20"
+                className="inline-flex h-7 items-center gap-1.5 rounded-full bg-amber-500/12 px-2.5 text-[11px] font-medium text-amber-700 ring-1 ring-inset ring-amber-500/25 transition-colors hover:bg-amber-500/20 dark:text-amber-300"
               >
                 <CloudUpload className="h-3 w-3" />
                 <span>전송 {pendingSyncCount}</span>
@@ -303,7 +303,7 @@ export function TimerListView({
               <button
                 type="button"
                 onClick={() => void onRetryFailedSyncs()}
-                className="inline-flex h-7 items-center gap-1.5 rounded-full bg-rose-500/12 px-2.5 text-[11px] font-medium text-rose-300 ring-1 ring-inset ring-rose-500/25 transition-colors hover:bg-rose-500/20"
+                className="inline-flex h-7 items-center gap-1.5 rounded-full bg-rose-500/12 px-2.5 text-[11px] font-medium text-rose-700 ring-1 ring-inset ring-rose-500/25 transition-colors hover:bg-rose-500/20 dark:text-rose-300"
               >
                 <RotateCw className="h-3 w-3" />
                 <span>재시도 {failedSyncCount}</span>
@@ -314,7 +314,7 @@ export function TimerListView({
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Compact Segmented Sync Filter */}
-          <div className="inline-flex h-8 items-center rounded-lg border border-white/[0.07] bg-white/[0.02] p-0.5 text-[11px]">
+          <div className="inline-flex h-8 items-center rounded-lg border border-line-subtle bg-surface p-0.5 text-[11px]">
             {SYNC_FILTER_OPTIONS.map((opt) => {
               const active = syncFilter === opt.id;
               return (
@@ -323,9 +323,7 @@ export function TimerListView({
                   type="button"
                   onClick={() => setSyncFilter(opt.id)}
                   className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 font-medium transition-colors ${
-                    active
-                      ? "bg-white/[0.1] text-zinc-100"
-                      : "text-zinc-500 hover:text-zinc-300"
+                    active ? "bg-active text-fg" : "text-fg-muted hover:text-fg"
                   }`}
                 >
                   {opt.dotClass && <span className={`h-1.5 w-1.5 rounded-full ${opt.dotClass}`} />}
@@ -336,19 +334,19 @@ export function TimerListView({
           </div>
 
           <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-faint" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="검색..."
-              className="h-8 w-44 rounded-lg border border-white/[0.07] bg-white/[0.03] pl-8 pr-7 text-xs text-zinc-100 placeholder:text-zinc-500 transition-all focus:w-56 focus:border-indigo-500/60 focus:bg-white/[0.05] focus:outline-none"
+              className="h-8 w-44 rounded-lg border border-line-subtle bg-surface pl-8 pr-7 text-xs text-fg placeholder:text-fg-faint transition-all focus:w-56 focus:border-indigo-500/60 focus:outline-none"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-fg-faint hover:text-fg-secondary"
               >
                 <X className="h-3 w-3" />
               </button>
@@ -360,8 +358,8 @@ export function TimerListView({
             onClick={openManualForm}
             className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors ${
               showManualForm
-                ? "bg-indigo-500/20 text-indigo-200 ring-1 ring-inset ring-indigo-500/40"
-                : "border border-white/[0.08] bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]"
+                ? "bg-indigo-500/15 text-indigo-700 ring-1 ring-inset ring-indigo-500/40 dark:bg-indigo-500/20 dark:text-indigo-200"
+                : "border border-line bg-surface text-fg-secondary hover:bg-control hover:text-fg"
             }`}
           >
             <Plus className="h-3.5 w-3.5" />
@@ -374,7 +372,7 @@ export function TimerListView({
       {showManualForm && (
         <form
           onSubmit={(e) => void handleCreateManualSubmit(e)}
-          className="space-y-3 rounded-xl border border-indigo-500/30 bg-[#121218] p-4 shadow-xl"
+          className="shadow-popover space-y-3 rounded-xl border border-indigo-500/35 bg-elevated p-4"
         >
           <div className="flex flex-wrap items-center gap-2">
             <input
@@ -383,27 +381,27 @@ export function TimerListView({
               onChange={(e) => setManualDesc(e.target.value)}
               placeholder="작업 제목"
               autoFocus
-              className="h-9 min-w-[220px] flex-1 rounded-lg border border-white/[0.08] bg-zinc-950/80 px-3 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-500/70 focus:outline-none"
+              className="h-9 min-w-[220px] flex-1 rounded-lg border border-line bg-input px-3 text-xs text-fg placeholder:text-fg-faint focus:border-indigo-500/70 focus:outline-none"
             />
             <input
               type="date"
               value={manualDate}
               onChange={(e) => setManualDate(e.target.value)}
-              className="h-9 rounded-lg border border-white/[0.08] bg-zinc-950/80 px-2.5 text-xs text-zinc-200 focus:border-indigo-500/70 focus:outline-none"
+              className="h-9 rounded-lg border border-line bg-input px-2.5 text-xs text-fg focus:border-indigo-500/70 focus:outline-none"
             />
             <div className="flex items-center gap-1.5">
               <input
                 type="time"
                 value={manualStartHm}
                 onChange={(e) => setManualStartHm(e.target.value)}
-                className="h-9 rounded-lg border border-white/[0.08] bg-zinc-950/80 px-2 font-mono text-xs text-zinc-200 focus:border-indigo-500/70 focus:outline-none"
+                className="h-9 rounded-lg border border-line bg-input px-2 font-mono text-xs text-fg focus:border-indigo-500/70 focus:outline-none"
               />
-              <span className="text-zinc-600">–</span>
+              <span className="text-fg-faint">–</span>
               <input
                 type="time"
                 value={manualEndHm}
                 onChange={(e) => setManualEndHm(e.target.value)}
-                className="h-9 rounded-lg border border-white/[0.08] bg-zinc-950/80 px-2 font-mono text-xs text-zinc-200 focus:border-indigo-500/70 focus:outline-none"
+                className="h-9 rounded-lg border border-line bg-input px-2 font-mono text-xs text-fg focus:border-indigo-500/70 focus:outline-none"
               />
             </div>
           </div>
@@ -430,7 +428,7 @@ export function TimerListView({
                     }
                   }
                 }}
-                className="h-8 max-w-[230px] rounded-lg border border-white/[0.08] bg-zinc-950/80 px-2 text-xs text-zinc-300 focus:border-indigo-500/70 focus:outline-none"
+                className="h-8 max-w-[230px] rounded-lg border border-line bg-input px-2 text-xs text-fg focus:border-indigo-500/70 focus:outline-none"
               >
                 <option value="">태스크 없음</option>
                 {openTasks
@@ -451,12 +449,12 @@ export function TimerListView({
                 align="left"
               />
               {manualTaskId && (
-                <label className="flex cursor-pointer items-center gap-1.5 text-xs text-zinc-300">
+                <label className="flex cursor-pointer items-center gap-1.5 text-xs text-fg-secondary">
                   <input
                     type="checkbox"
                     checked={manualCompleteParent}
                     onChange={(e) => setManualCompleteParent(e.target.checked)}
-                    className="rounded border-zinc-600 bg-zinc-900 accent-indigo-500"
+                    className="rounded border-line-strong bg-input accent-indigo-500"
                   />
                   <span>원 태스크 완료</span>
                 </label>
@@ -464,11 +462,13 @@ export function TimerListView({
             </div>
 
             <div className="flex items-center gap-2">
-              {manualError && <span className="text-xs text-rose-400">{manualError}</span>}
+              {manualError && (
+                <span className="text-xs text-rose-600 dark:text-rose-400">{manualError}</span>
+              )}
               <button
                 type="button"
                 onClick={() => setShowManualForm(false)}
-                className="h-8 rounded-lg px-3 text-xs text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
+                className="h-8 rounded-lg px-3 text-xs text-fg-muted transition-colors hover:bg-control hover:text-fg"
               >
                 취소
               </button>
@@ -485,16 +485,16 @@ export function TimerListView({
 
       {/* Date-Grouped Entry Lists */}
       {groupedByDay.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/[0.08] bg-white/[0.01] py-16 text-center">
-          <Clock className="h-6 w-6 text-zinc-600" />
-          <p className="mt-3 text-sm font-medium text-zinc-400">
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-line bg-surface-subtle/60 py-16 text-center">
+          <Clock className="h-6 w-6 text-fg-faint" />
+          <p className="mt-3 text-sm font-medium text-fg-muted">
             {entries.length === 0 ? "기록 없음" : "일치하는 기록 없음"}
           </p>
           {entries.length === 0 ? (
             <button
               type="button"
               onClick={openManualForm}
-              className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-lg bg-white/[0.06] px-3 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.1]"
+              className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-lg bg-control px-3 text-xs font-medium text-fg transition-colors hover:bg-control-hover"
             >
               <Plus className="h-3.5 w-3.5" />
               기록 추가
@@ -506,7 +506,7 @@ export function TimerListView({
                 setSearchQuery("");
                 setSyncFilter("all");
               }}
-              className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-lg bg-white/[0.06] px-3 text-xs font-medium text-zinc-300 transition-colors hover:bg-white/[0.1]"
+              className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-lg bg-control px-3 text-xs font-medium text-fg-secondary transition-colors hover:bg-control-hover"
             >
               필터 초기화
             </button>
@@ -518,16 +518,16 @@ export function TimerListView({
             <div key={group.dateKey} className="space-y-2">
               {/* Airy Date Group Header */}
               <div className="flex items-baseline justify-between px-4">
-                <h2 className="text-xs font-semibold tracking-tight text-zinc-400">
+                <h2 className="text-xs font-semibold tracking-tight text-fg-muted">
                   {formatDayGroupLabel(group.dateKey)}
                 </h2>
-                <span className="font-mono text-xs font-semibold tabular-nums text-zinc-400">
+                <span className="font-mono text-xs font-semibold tabular-nums text-fg-muted">
                   {formatDurationHms(group.totalMs)}
                 </span>
               </div>
 
               {/* Entry Surface */}
-              <ul className="divide-y divide-white/[0.05] overflow-hidden rounded-xl border border-white/[0.06] bg-white/[0.02]">
+              <ul className="divide-y divide-line-subtle overflow-hidden rounded-xl border border-line-subtle bg-surface">
                 {group.items.map((entry) => {
                   const isRunning = entry.endedAt === null;
                   const isEditing = editingId === entry.id && editDraft !== null;
@@ -545,7 +545,7 @@ export function TimerListView({
 
                   if (isEditing && editDraft) {
                     return (
-                      <li key={entry.id} className="space-y-3 bg-[#14141b] px-4 py-3.5">
+                      <li key={entry.id} className="space-y-3 bg-surface-subtle px-4 py-3.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <input
                             type="text"
@@ -563,7 +563,7 @@ export function TimerListView({
                               }
                             }}
                             autoFocus
-                            className="h-8 min-w-[220px] flex-1 rounded-lg border border-indigo-500/60 bg-zinc-950/90 px-2.5 text-sm text-zinc-100 focus:outline-none"
+                            className="h-8 min-w-[220px] flex-1 rounded-lg border border-indigo-500/60 bg-input px-2.5 text-sm text-fg focus:outline-none"
                           />
 
                           <div className="flex items-center gap-1.5">
@@ -573,12 +573,12 @@ export function TimerListView({
                               onChange={(e) =>
                                 setEditDraft({ ...editDraft, startHm: e.target.value })
                               }
-                              className="h-8 rounded-lg border border-white/[0.1] bg-zinc-950/90 px-2 font-mono text-xs text-zinc-200 focus:border-indigo-500/70 focus:outline-none"
+                              className="h-8 rounded-lg border border-line bg-input px-2 font-mono text-xs text-fg focus:border-indigo-500/70 focus:outline-none"
                             />
-                            <span className="text-zinc-600">–</span>
+                            <span className="text-fg-faint">–</span>
                             {isRunning ? (
-                              <span className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-rose-500/15 px-2.5 text-xs font-medium text-rose-300">
-                                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
+                              <span className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-rose-500/15 px-2.5 text-xs font-medium text-rose-700 dark:text-rose-300">
+                                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-500 dark:bg-rose-400" />
                                 진행 중
                               </span>
                             ) : (
@@ -588,7 +588,7 @@ export function TimerListView({
                                 onChange={(e) =>
                                   setEditDraft({ ...editDraft, endHm: e.target.value })
                                 }
-                                className="h-8 rounded-lg border border-white/[0.1] bg-zinc-950/90 px-2 font-mono text-xs text-zinc-200 focus:border-indigo-500/70 focus:outline-none"
+                                className="h-8 rounded-lg border border-line bg-input px-2 font-mono text-xs text-fg focus:border-indigo-500/70 focus:outline-none"
                               />
                             )}
                           </div>
@@ -634,7 +634,7 @@ export function TimerListView({
                                     : prev,
                                 );
                               }}
-                              className="h-8 max-w-[230px] rounded-lg border border-white/[0.08] bg-zinc-950/90 px-2 text-xs text-zinc-300 focus:border-indigo-500/70 focus:outline-none"
+                              className="h-8 max-w-[230px] rounded-lg border border-line bg-input px-2 text-xs text-fg focus:border-indigo-500/70 focus:outline-none"
                             >
                               <option value="">태스크 없음</option>
                               {openTasks
@@ -662,7 +662,7 @@ export function TimerListView({
                             />
 
                             {editDraft.taskId && (
-                              <label className="flex cursor-pointer items-center gap-1.5 text-xs text-zinc-300">
+                              <label className="flex cursor-pointer items-center gap-1.5 text-xs text-fg-secondary">
                                 <input
                                   type="checkbox"
                                   checked={editDraft.completeParentTask}
@@ -672,7 +672,7 @@ export function TimerListView({
                                       completeParentTask: e.target.checked,
                                     })
                                   }
-                                  className="rounded border-zinc-600 bg-zinc-900 accent-indigo-500"
+                                  className="rounded border-line-strong bg-input accent-indigo-500"
                                 />
                                 <span>원 태스크 완료</span>
                               </label>
@@ -681,7 +681,9 @@ export function TimerListView({
 
                           <div className="flex items-center gap-1.5">
                             {editError && (
-                              <span className="mr-1 text-xs text-rose-400">{editError}</span>
+                              <span className="mr-1 text-xs text-rose-600 dark:text-rose-400">
+                                {editError}
+                              </span>
                             )}
                             <button
                               type="button"
@@ -689,7 +691,7 @@ export function TimerListView({
                                 setEditingId(null);
                                 setEditDraft(null);
                               }}
-                              className="inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
+                              className="inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs text-fg-muted transition-colors hover:bg-control hover:text-fg"
                             >
                               취소
                             </button>
@@ -710,8 +712,8 @@ export function TimerListView({
                   return (
                     <li
                       key={entry.id}
-                      className={`group relative flex items-center justify-between gap-4 px-4 py-3 transition-colors hover:bg-white/[0.03] ${
-                        isRunning ? "bg-rose-500/[0.04]" : ""
+                      className={`group relative flex items-center justify-between gap-4 px-4 py-3 transition-colors hover:bg-surface-hover ${
+                        isRunning ? "bg-rose-500/[0.06]" : ""
                       }`}
                     >
                       {/* Subtle left project / running color bar */}
@@ -721,7 +723,7 @@ export function TimerListView({
                         }`}
                         style={
                           !isRunning && project
-                            ? { backgroundColor: project.color ?? "#6366f1", opacity: 0.75 }
+                            ? { backgroundColor: project.color ?? "#6366f1", opacity: 0.8 }
                             : undefined
                         }
                       />
@@ -739,7 +741,7 @@ export function TimerListView({
                           <button
                             type="button"
                             onClick={() => startEditing(entry)}
-                            className="max-w-full truncate text-left text-[13.5px] font-medium text-zinc-100 transition-colors hover:text-indigo-300"
+                            className="max-w-full truncate text-left text-[13.5px] font-medium text-fg transition-colors hover:text-indigo-600 dark:hover:text-indigo-300"
                           >
                             {entry.description || "(Untitled)"}
                           </button>
@@ -751,14 +753,14 @@ export function TimerListView({
                                   ? `${linkedTask.title} · 완료 동기화`
                                   : linkedTask.title
                               }
-                              className="inline-flex shrink-0 items-center text-indigo-400/80"
+                              className="inline-flex shrink-0 items-center text-indigo-500/80 dark:text-indigo-400/80"
                             >
                               <CheckSquare className="h-3.5 w-3.5" />
                             </span>
                           )}
 
                           {project && (
-                            <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-zinc-400">
+                            <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-fg-muted">
                               <span
                                 className="h-1.5 w-1.5 rounded-full"
                                 style={{ backgroundColor: project.color ?? "#6366f1" }}
@@ -775,7 +777,7 @@ export function TimerListView({
                                 return (
                                   <span
                                     key={tag.id}
-                                    className="rounded bg-white/[0.04] px-1.5 py-0.5 text-[10.5px] text-zinc-400"
+                                    className="rounded bg-control px-1.5 py-0.5 text-[10.5px] text-fg-muted"
                                   >
                                     #{tag.name}
                                   </span>
@@ -786,20 +788,20 @@ export function TimerListView({
                         </div>
 
                         {showDistinctTaskTitle && linkedTask && (
-                          <div className="flex items-center gap-1.5 text-[11px] text-zinc-500">
-                            <CheckSquare className="h-3 w-3 shrink-0 text-indigo-400/75" />
+                          <div className="flex items-center gap-1.5 text-[11px] text-fg-muted">
+                            <CheckSquare className="h-3 w-3 shrink-0 text-indigo-500/75 dark:text-indigo-400/75" />
                             <span className="truncate">{linkedTask.title}</span>
                           </div>
                         )}
 
                         {entry.syncStatus === "failed" && entry.syncError && (
-                          <div className="flex items-center gap-2 text-[11px] text-rose-400/90">
+                          <div className="flex items-center gap-2 text-[11px] text-rose-600 dark:text-rose-400/90">
                             <AlertCircle className="h-3 w-3 shrink-0" />
                             <span className="truncate">{entry.syncError}</span>
                             <button
                               type="button"
                               onClick={() => void onRequestTickTickSync(entry)}
-                              className="shrink-0 font-medium text-rose-300 underline decoration-rose-400/50 underline-offset-2 hover:text-rose-200"
+                              className="shrink-0 font-medium text-rose-700 underline decoration-rose-500/50 underline-offset-2 hover:text-rose-800 dark:text-rose-300 dark:hover:text-rose-200"
                             >
                               재시도
                             </button>
@@ -815,11 +817,11 @@ export function TimerListView({
                             {entry.syncStatus === "synced" &&
                               (entry.syncMode === "focus" ? (
                                 <span title="TickTick Focus 동기화 완료">
-                                  <Flame className="h-3.5 w-3.5 text-amber-400/90" />
+                                  <Flame className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400/90" />
                                 </span>
                               ) : (
                                 <span title="TickTick 동기화 완료">
-                                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400/80" />
+                                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400/85" />
                                 </span>
                               ))}
                             {entry.syncStatus === "pending" && (
@@ -830,15 +832,15 @@ export function TimerListView({
                                     : "동기화 대기 중"
                                 }
                               >
-                                <Clock className="h-3.5 w-3.5 text-amber-400/90" />
+                                <Clock className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400/90" />
                               </span>
                             )}
                             {entry.syncStatus === "failed" && (
                               <span title={entry.syncError ?? "동기화 실패"}>
-                                <AlertCircle className="h-3.5 w-3.5 text-rose-400" />
+                                <AlertCircle className="h-3.5 w-3.5 text-rose-500 dark:text-rose-400" />
                               </span>
                             )}
-                            <span className="hidden font-mono text-xs tabular-nums text-zinc-500 sm:inline">
+                            <span className="hidden font-mono text-xs tabular-nums text-fg-muted sm:inline">
                               {formatTimeHm(entry.startedAt)}–
                               {entry.endedAt !== null ? formatTimeHm(entry.endedAt) : "지금"}
                             </span>
@@ -850,7 +852,7 @@ export function TimerListView({
                               type="button"
                               onClick={() => void onStartSimilar(entry)}
                               title="이어서 시작"
-                              className="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-indigo-500/15 hover:text-indigo-300"
+                              className="rounded-md p-1.5 text-fg-muted transition-colors hover:bg-indigo-500/15 hover:text-indigo-600 dark:hover:text-indigo-300"
                             >
                               <Play className="h-3.5 w-3.5 fill-current" />
                             </button>
@@ -862,7 +864,7 @@ export function TimerListView({
                                     type="button"
                                     onClick={() => void onRequestTickTickSync(entry, "focus")}
                                     title="TickTick Focus로 등록"
-                                    className="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-amber-500/15 hover:text-amber-300"
+                                    className="rounded-md p-1.5 text-fg-muted transition-colors hover:bg-amber-500/15 hover:text-amber-700 dark:hover:text-amber-300"
                                   >
                                     <Flame className="h-3.5 w-3.5" />
                                   </button>
@@ -888,10 +890,10 @@ export function TimerListView({
                                   }
                                   className={`rounded-md p-1.5 transition-colors ${
                                     entry.syncStatus === "failed"
-                                      ? "text-rose-400 hover:bg-rose-500/15"
+                                      ? "text-rose-600 hover:bg-rose-500/15 dark:text-rose-400"
                                       : entry.syncStatus === "pending"
-                                        ? "text-amber-300 hover:bg-amber-500/15"
-                                        : "text-zinc-400 hover:bg-emerald-500/15 hover:text-emerald-300"
+                                        ? "text-amber-600 hover:bg-amber-500/15 dark:text-amber-300"
+                                        : "text-fg-muted hover:bg-emerald-500/15 hover:text-emerald-700 dark:hover:text-emerald-300"
                                   }`}
                                 >
                                   {entry.syncStatus === "failed" ? (
@@ -907,7 +909,7 @@ export function TimerListView({
                               type="button"
                               onClick={() => startEditing(entry)}
                               title="편집"
-                              className="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-200"
+                              className="rounded-md p-1.5 text-fg-muted transition-colors hover:bg-control hover:text-fg"
                             >
                               <Pencil className="h-3.5 w-3.5" />
                             </button>
@@ -916,7 +918,7 @@ export function TimerListView({
                               type="button"
                               onClick={() => void onDeleteEntry(entry.id)}
                               title="삭제"
-                              className="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-rose-500/15 hover:text-rose-400"
+                              className="rounded-md p-1.5 text-fg-muted transition-colors hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -925,7 +927,7 @@ export function TimerListView({
 
                         <span
                           className={`w-[72px] text-right font-mono text-[13.5px] font-semibold tabular-nums ${
-                            isRunning ? "text-rose-300" : "text-zinc-100"
+                            isRunning ? "text-rose-600 dark:text-rose-300" : "text-fg"
                           }`}
                         >
                           {formatDurationHms(durationMs)}

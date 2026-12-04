@@ -9,6 +9,7 @@ import {
   listTags,
   listTickTickProjects,
   onEntriesChanged,
+  onSettingsChanged,
   onTimerChanged,
   setMiniTimerAlwaysOnTop,
   startTimer,
@@ -16,6 +17,7 @@ import {
   updateTimeEntry,
   upsertTag,
 } from "../lib/tauri";
+import { applyThemeToDocument, normalizeTheme, THEME_STORAGE_KEY } from "../lib/theme";
 import { formatDurationHms } from "../lib/time";
 import type { Tag, TickTickProject, TimeEntry } from "../types";
 
@@ -42,6 +44,7 @@ export function MiniTimer() {
     setProjects(loadedProjects);
     setTags(loadedTags);
     setAlwaysOnTop(loadedSettings.miniTimerAlwaysOnTop);
+    applyThemeToDocument(normalizeTheme(loadedSettings.theme));
   }, []);
 
   useEffect(() => {
@@ -72,6 +75,14 @@ export function MiniTimer() {
     let disposed = false;
     let unlistenTimer: (() => void) | undefined;
     let unlistenEntries: (() => void) | undefined;
+    let unlistenSettings: (() => void) | undefined;
+
+    function handleStorage(event: StorageEvent) {
+      if (event.key === THEME_STORAGE_KEY && event.newValue) {
+        applyThemeToDocument(normalizeTheme(event.newValue));
+      }
+    }
+    window.addEventListener("storage", handleStorage);
 
     void onTimerChanged((nextRunning) => {
       if (!disposed) {
@@ -91,10 +102,22 @@ export function MiniTimer() {
       else unlistenEntries = fn;
     });
 
+    void onSettingsChanged((updated) => {
+      if (!disposed) {
+        setAlwaysOnTop(updated.miniTimerAlwaysOnTop);
+        applyThemeToDocument(normalizeTheme(updated.theme));
+      }
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenSettings = fn;
+    });
+
     return () => {
       disposed = true;
+      window.removeEventListener("storage", handleStorage);
       unlistenTimer?.();
       unlistenEntries?.();
+      unlistenSettings?.();
     };
   }, [loadState]);
 
@@ -163,8 +186,8 @@ export function MiniTimer() {
 
   return (
     <div
-      className={`relative flex h-full w-full flex-col justify-between overflow-hidden overscroll-none rounded-xl border bg-[#0d0d11]/98 text-zinc-100 shadow-2xl select-none touch-none ${
-        runningEntry ? "border-rose-500/30" : "border-white/[0.1]"
+      className={`shadow-popover relative flex h-full w-full flex-col justify-between overflow-hidden overscroll-none rounded-xl border bg-elevated/98 text-fg select-none touch-none ${
+        runningEntry ? "border-rose-500/35" : "border-line"
       }`}
     >
       {runningEntry && (
@@ -174,25 +197,25 @@ export function MiniTimer() {
       {/* Compact Frameless Drag Bar */}
       <div
         data-tauri-drag-region
-        className="flex h-7 items-center justify-between border-b border-white/[0.06] bg-white/[0.02] px-2.5"
+        className="flex h-7 items-center justify-between border-b border-line-subtle bg-surface-subtle/80 px-2.5"
       >
         <div
           data-tauri-drag-region
-          className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-zinc-400"
+          className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-fg-muted"
         >
-          <GripHorizontal className="pointer-events-none h-3 w-3 text-zinc-600" />
+          <GripHorizontal className="pointer-events-none h-3 w-3 text-fg-faint" />
           <span
             className={`pointer-events-none h-1.5 w-1.5 rounded-full ${
               runningEntry
                 ? "animate-pulse bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.9)]"
-                : "bg-zinc-600"
+                : "bg-fg-faint"
             }`}
           />
-          <span data-tauri-drag-region className="font-semibold tracking-tight text-zinc-200">
+          <span data-tauri-drag-region className="font-semibold tracking-tight text-fg">
             tempo
           </span>
           {currentProject && (
-            <span className="inline-flex items-center gap-1 truncate rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-zinc-300">
+            <span className="inline-flex items-center gap-1 truncate rounded-full bg-control px-1.5 py-0.5 text-[10px] text-fg-secondary">
               <span
                 className="h-1.5 w-1.5 rounded-full"
                 style={{ backgroundColor: currentProject.color ?? "#6366f1" }}
@@ -209,8 +232,8 @@ export function MiniTimer() {
             title={alwaysOnTop ? "항상 위 해제" : "항상 위 고정"}
             className={`rounded p-1 transition-colors ${
               alwaysOnTop
-                ? "text-indigo-400 hover:bg-indigo-500/15"
-                : "text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200"
+                ? "text-indigo-600 hover:bg-indigo-500/15 dark:text-indigo-400"
+                : "text-fg-muted hover:bg-control hover:text-fg"
             }`}
           >
             {alwaysOnTop ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
@@ -219,7 +242,7 @@ export function MiniTimer() {
             type="button"
             onClick={() => void focusMainWindow()}
             title="메인 창"
-            className="rounded p-1 text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-100"
+            className="rounded p-1 text-fg-muted transition-colors hover:bg-control hover:text-fg"
           >
             <Maximize2 className="h-3 w-3" />
           </button>
@@ -227,7 +250,7 @@ export function MiniTimer() {
             type="button"
             onClick={() => void closeMiniTimer()}
             title="닫기"
-            className="rounded p-1 text-zinc-500 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
+            className="rounded p-1 text-fg-muted transition-colors hover:bg-rose-500/15 hover:text-rose-600 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
           >
             <X className="h-3 w-3" />
           </button>
@@ -248,12 +271,12 @@ export function MiniTimer() {
             if (runningEntry) void commitRunningDescription();
           }}
           placeholder="작업 입력..."
-          className="h-8 min-w-0 flex-1 bg-transparent text-[13px] font-medium text-zinc-100 placeholder:font-normal placeholder:text-zinc-500 focus:outline-none"
+          className="h-8 min-w-0 flex-1 bg-transparent text-[13px] font-medium text-fg placeholder:font-normal placeholder:text-fg-faint focus:outline-none"
         />
 
         <span
           className={`w-[70px] shrink-0 text-right font-mono text-[15px] font-semibold tabular-nums ${
-            runningEntry ? "text-rose-300" : "text-zinc-400"
+            runningEntry ? "text-rose-600 dark:text-rose-300" : "text-fg-muted"
           }`}
         >
           {formatDurationHms(elapsedMs)}

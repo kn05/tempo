@@ -6,12 +6,15 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tauri::window::Color;
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, Manager, RunEvent, State, Theme, WebviewUrl, WebviewWindowBuilder,
+    WindowEvent,
+};
 use tauri_plugin_opener::OpenerExt;
 use tempo_core::{
     create_platform_idle_detector, create_platform_tracker, current_timestamp_ms,
     merge_discoverable_apps, parse_quick_entry, should_redact_activity, ActiveWindowInfo,
-    ActivityLog, ActivityTracker, AppSettings, CollectorEngine, CollectorHandle,
+    ActivityLog, ActivityTracker, AppSettings, AppTheme, CollectorEngine, CollectorHandle,
     CreateTimeEntryInput, CredentialManager, Database, DiscoverableApp, IdleDetector,
     IdleResolutionInput, IdleResolutionResult, IdleReturnPrompt, OAuthLoginStartResult,
     ParsedQuickEntry, PresenceOverride, SaveOAuthConfigInput, ShortcutStatus, StartTimerInput,
@@ -28,13 +31,40 @@ pub const EVENT_TIMER_CHANGED: &str = "tempo://timer-changed";
 pub const EVENT_ENTRIES_CHANGED: &str = "tempo://entries-changed";
 pub const EVENT_FOCUS_QUICK_ENTRY: &str = "tempo://focus-quick-entry";
 pub const EVENT_TICKTICK_CHANGED: &str = "tempo://ticktick-changed";
+pub const EVENT_SETTINGS_CHANGED: &str = "tempo://settings-changed";
 
 pub const MINI_WINDOW_LABEL: &str = "mini";
 
 /// Must stay identical to `app.windows[0].additionalBrowserArgs` in `tauri.conf.json`
 /// so all windows sharing the WebView2 data directory initialize cleanly on Windows.
 const WINDOWS_WEBVIEW_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,ElasticOverscroll,OverscrollHistoryNavigation";
-const WINDOW_BG_COLOR: Color = Color(9, 9, 11, 255);
+const WINDOW_BG_COLOR_DARK: Color = Color(30, 32, 40, 255);
+const WINDOW_BG_COLOR_LIGHT: Color = Color(246, 247, 249, 255);
+
+fn window_bg_for_theme(theme: AppTheme) -> Color {
+    match theme {
+        AppTheme::Dark => WINDOW_BG_COLOR_DARK,
+        AppTheme::Light => WINDOW_BG_COLOR_LIGHT,
+    }
+}
+
+fn tauri_theme_for_app_theme(theme: AppTheme) -> Theme {
+    match theme {
+        AppTheme::Dark => Theme::Dark,
+        AppTheme::Light => Theme::Light,
+    }
+}
+
+fn apply_window_theme(app: &AppHandle, theme: AppTheme) {
+    let bg = window_bg_for_theme(theme);
+    let native_theme = Some(tauri_theme_for_app_theme(theme));
+    for label in ["main", MINI_WINDOW_LABEL] {
+        if let Some(win) = app.get_webview_window(label) {
+            let _ = win.set_background_color(Some(bg));
+            let _ = win.set_theme(native_theme);
+        }
+    }
+}
 
 pub(crate) struct AppState {
     pub db: Arc<Database>,
@@ -70,11 +100,11 @@ pub(crate) fn open_mini_timer_window(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
 
-    let always_on_top = app
+    let (always_on_top, theme) = app
         .try_state::<AppState>()
         .and_then(|s| s.db.get_settings().ok())
-        .map(|s| s.mini_timer_always_on_top)
-        .unwrap_or(true);
+        .map(|s| (s.mini_timer_always_on_top, s.theme))
+        .unwrap_or((true, AppTheme::Dark));
 
     WebviewWindowBuilder::new(
         app,
@@ -85,7 +115,8 @@ pub(crate) fn open_mini_timer_window(app: &AppHandle) -> Result<(), String> {
     .inner_size(360.0, 96.0)
     .resizable(false)
     .decorations(false)
-    .background_color(WINDOW_BG_COLOR)
+    .background_color(window_bg_for_theme(theme))
+    .theme(Some(tauri_theme_for_app_theme(theme)))
     .additional_browser_args(WINDOWS_WEBVIEW_ARGS)
     .always_on_top(always_on_top)
     .skip_taskbar(true)
@@ -408,6 +439,8 @@ async fn update_settings(
     if let Some(mini) = app.get_webview_window(MINI_WINDOW_LABEL) {
         let _ = mini.set_always_on_top(saved.mini_timer_always_on_top);
     }
+    apply_window_theme(&app, saved.theme);
+    let _ = app.emit(EVENT_SETTINGS_CHANGED, &saved);
     Ok(saved)
 }
 
@@ -659,6 +692,7 @@ pub fn run() {
             let settings = db
                 .get_settings()
                 .map_err(|e| std::io::Error::other(e.to_string()))?;
+            apply_window_theme(app.handle(), settings.theme);
 
             let tray_controller = TrayController::setup(app)?;
             let initial_running = db.get_running_timer().ok().flatten();

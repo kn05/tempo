@@ -1,7 +1,118 @@
 @import "tailwindcss";
 
-:root {
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root,
+[data-theme="dark"] {
   color-scheme: dark;
+  --bg-app: #1e2028;
+  --bg-sidebar: #191b22;
+  --bg-header: #232630;
+  --bg-header-focus: #272b36;
+  --bg-surface: #262934;
+  --bg-surface-subtle: #222530;
+  --bg-surface-hover: rgba(255, 255, 255, 0.045);
+  --bg-elevated: #2b2f3d;
+  --bg-input: #1c1e27;
+  --bg-control: rgba(255, 255, 255, 0.07);
+  --bg-control-hover: rgba(255, 255, 255, 0.12);
+  --bg-active: rgba(255, 255, 255, 0.13);
+  --bg-timeline: #22252f;
+  --bg-timeline-gutter: #1c1e26;
+  --bg-entry: #2b2f3d;
+  --bg-entry-hover: #33384a;
+
+  --text-primary: #f2f4f8;
+  --text-secondary: #cbd0dc;
+  --text-muted: #969db0;
+  --text-faint: #6f768a;
+
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-default: rgba(255, 255, 255, 0.13);
+  --border-strong: rgba(255, 255, 255, 0.22);
+
+  --grid-hour: rgba(255, 255, 255, 0.08);
+  --grid-half: rgba(255, 255, 255, 0.045);
+  --grid-quarter: rgba(255, 255, 255, 0.03);
+
+  --scrollbar-thumb: rgba(255, 255, 255, 0.16);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.28);
+
+  --shadow-popover: 0 18px 42px -10px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-modal: 0 24px 60px -12px rgba(0, 0, 0, 0.56);
+  --backdrop: rgba(12, 14, 20, 0.62);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg-app: #f6f7f9;
+  --bg-sidebar: #eef0f4;
+  --bg-header: #ffffff;
+  --bg-header-focus: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-surface-subtle: #f1f3f7;
+  --bg-surface-hover: rgba(15, 23, 42, 0.035);
+  --bg-elevated: #ffffff;
+  --bg-input: #f3f4f8;
+  --bg-control: rgba(15, 23, 42, 0.055);
+  --bg-control-hover: rgba(15, 23, 42, 0.1);
+  --bg-active: rgba(15, 23, 42, 0.09);
+  --bg-timeline: #ffffff;
+  --bg-timeline-gutter: #f8f9fb;
+  --bg-entry: #f5f6fa;
+  --bg-entry-hover: #ebeef6;
+
+  --text-primary: #18181b;
+  --text-secondary: #3f3f46;
+  --text-muted: #64748b;
+  --text-faint: #94a3b8;
+
+  --border-subtle: rgba(15, 23, 42, 0.08);
+  --border-default: rgba(15, 23, 42, 0.13);
+  --border-strong: rgba(15, 23, 42, 0.22);
+
+  --grid-hour: rgba(15, 23, 42, 0.09);
+  --grid-half: rgba(15, 23, 42, 0.05);
+  --grid-quarter: rgba(15, 23, 42, 0.03);
+
+  --scrollbar-thumb: rgba(15, 23, 42, 0.18);
+  --scrollbar-thumb-hover: rgba(15, 23, 42, 0.3);
+
+  --shadow-popover: 0 14px 36px -8px rgba(15, 23, 42, 0.15), 0 2px 8px -2px rgba(15, 23, 42, 0.08);
+  --shadow-modal: 0 24px 56px -12px rgba(15, 23, 42, 0.22);
+  --backdrop: rgba(15, 23, 42, 0.34);
+}
+
+@theme inline {
+  --color-app: var(--bg-app);
+  --color-sidebar: var(--bg-sidebar);
+  --color-header: var(--bg-header);
+  --color-header-focus: var(--bg-header-focus);
+  --color-surface: var(--bg-surface);
+  --color-surface-subtle: var(--bg-surface-subtle);
+  --color-surface-hover: var(--bg-surface-hover);
+  --color-elevated: var(--bg-elevated);
+  --color-input: var(--bg-input);
+  --color-control: var(--bg-control);
+  --color-control-hover: var(--bg-control-hover);
+  --color-active: var(--bg-active);
+  --color-timeline: var(--bg-timeline);
+  --color-timeline-gutter: var(--bg-timeline-gutter);
+  --color-entry: var(--bg-entry);
+  --color-entry-hover: var(--bg-entry-hover);
+
+  --color-fg: var(--text-primary);
+  --color-fg-secondary: var(--text-secondary);
+  --color-fg-muted: var(--text-muted);
+  --color-fg-faint: var(--text-faint);
+
+  --color-line-subtle: var(--border-subtle);
+  --color-line: var(--border-default);
+  --color-line-strong: var(--border-strong);
+
+  --color-grid-hour: var(--grid-hour);
+  --color-grid-half: var(--grid-half);
+  --color-grid-quarter: var(--grid-quarter);
 }
 
 @layer base {
@@ -10,7 +121,8 @@
     height: 100%;
     overflow: hidden;
     overscroll-behavior: none;
-    background-color: #09090b;
+    background-color: var(--bg-app);
+    color: var(--text-primary);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
@@ -28,16 +140,17 @@
     user-select: none;
     -webkit-user-select: none;
     cursor: default;
-    background-color: #09090b;
+    background-color: var(--bg-app);
+    color: var(--text-primary);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
-  /* Native-feeling ultra-subtle dark scrollbars + no rubber-band/ghost-drag */
+  /* Native-feeling subtle scrollbars + no rubber-band/ghost-drag */
   * {
     overscroll-behavior: none;
     -webkit-user-drag: none;
     scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
   }
 
   /* Preserve text selection where users edit or copy values */
@@ -67,24 +180,36 @@
 }
 
 *::-webkit-scrollbar-thumb {
-  background-color: rgba(255, 255, 255, 0.12);
+  background-color: var(--scrollbar-thumb);
   border-radius: 9999px;
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(255, 255, 255, 0.22);
+  background-color: var(--scrollbar-thumb-hover);
 }
 
-/* Clean time/date input calendar/clock icon contrast in dark mode */
+/* Clean time/date input calendar/clock icon contrast per theme */
 input[type="time"]::-webkit-calendar-picker-indicator,
 input[type="date"]::-webkit-calendar-picker-indicator {
-  filter: invert(0.65);
   cursor: pointer;
   opacity: 0.65;
   transition: opacity 120ms ease;
 }
 
+[data-theme="dark"] input[type="time"]::-webkit-calendar-picker-indicator,
+[data-theme="dark"] input[type="date"]::-webkit-calendar-picker-indicator {
+  filter: invert(0.75);
+}
+
 input[type="time"]::-webkit-calendar-picker-indicator:hover,
 input[type="date"]::-webkit-calendar-picker-indicator:hover {
   opacity: 1;
+}
+
+.shadow-popover {
+  box-shadow: var(--shadow-popover);
+}
+
+.shadow-modal {
+  box-shadow: var(--shadow-modal);
 }

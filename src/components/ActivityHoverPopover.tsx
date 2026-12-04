@@ -41,17 +41,17 @@ export function ActivityHoverPopover({
   return (
     <div
       style={{ top: `${clampedTop}px` }}
-      className="pointer-events-none absolute left-[calc(50%+28px)] z-40 ml-2 max-h-[calc(100%-16px)] w-[300px] max-w-[calc(50%-40px)] overflow-hidden rounded-xl border border-white/[0.1] bg-[#121218]/98 p-3 shadow-2xl shadow-black/80 backdrop-blur-xl"
+      className="shadow-popover pointer-events-none absolute left-[calc(50%+28px)] z-40 ml-2 max-h-[calc(100%-16px)] w-[300px] max-w-[calc(50%-40px)] overflow-hidden rounded-xl border border-line bg-elevated/98 p-3 backdrop-blur-xl"
     >
       {/* Header */}
       <div
         className={`flex items-start justify-between gap-2 ${
-          block.kind !== "idle" ? "border-b border-white/[0.06] pb-2" : ""
+          block.kind !== "idle" ? "border-b border-line-subtle pb-2" : ""
         }`}
       >
         <div className="flex min-w-0 items-center gap-2">
           {block.kind === "idle" ? (
-            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-500/20 text-amber-300">
+            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300">
               <Coffee className="h-3 w-3" />
             </span>
           ) : block.kind === "cluster" ? (
@@ -61,20 +61,20 @@ export function ActivityHoverPopover({
           ) : null}
 
           <div className="min-w-0">
-            <div className="truncate text-xs font-semibold text-zinc-100">
+            <div className="truncate text-xs font-semibold text-fg">
               {block.kind === "idle"
                 ? "유휴"
                 : block.kind === "cluster"
                   ? `${block.apps.length}개 앱`
                   : block.dominantApp?.label ?? "활동"}
             </div>
-            <div className="font-mono text-[10px] tabular-nums text-zinc-500">
+            <div className="font-mono text-[10px] tabular-nums text-fg-muted">
               {formatTimeHms(block.startMs)} – {formatTimeHms(block.endMs)}
             </div>
           </div>
         </div>
 
-        <span className="shrink-0 rounded-md bg-white/[0.07] px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-zinc-100">
+        <span className="shrink-0 rounded-md bg-control px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-fg">
           {formatDurationShort(block.endMs - block.startMs)}
         </span>
       </div>
@@ -91,20 +91,20 @@ export function ActivityHoverPopover({
             return (
               <div key={app.processKey} className="space-y-1">
                 <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="flex min-w-0 items-center gap-1.5 font-medium text-zinc-200">
+                  <span className="flex min-w-0 items-center gap-1.5 font-medium text-fg">
                     <AppBadgeIcon processName={app.processName} size="xs" />
                     <span className="truncate">{app.label}</span>
                   </span>
-                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-zinc-300">
+                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-fg-secondary">
                     {formatDurationShort(app.durationMs)}
                     {block.apps.length > 1 && (
-                      <span className="ml-1 text-zinc-500">{Math.round(app.share * 100)}%</span>
+                      <span className="ml-1 text-fg-muted">{Math.round(app.share * 100)}%</span>
                     )}
                   </span>
                 </div>
 
                 {block.apps.length > 1 && (
-                  <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                  <div className="h-1 w-full overflow-hidden rounded-full bg-control">
                     <div
                       className="h-full rounded-full"
                       style={{ width: `${pct}%`, backgroundColor: style.hex }}
@@ -116,24 +116,24 @@ export function ActivityHoverPopover({
                   {topWindows.map((win) => (
                     <div
                       key={win.title}
-                      className="flex items-center justify-between gap-2 text-[10px] text-zinc-400"
+                      className="flex items-center justify-between gap-2 text-[10px] text-fg-muted"
                     >
                       <span className="flex min-w-0 items-center gap-1">
                         {win.workspace && (
-                          <span className="shrink-0 rounded bg-indigo-500/15 px-1 font-mono text-[9px] text-indigo-300">
+                          <span className="shrink-0 rounded bg-indigo-500/15 px-1 font-mono text-[9px] text-indigo-700 dark:text-indigo-300">
                             {win.workspace}
                             {win.branch ? `:${win.branch}` : ""}
                           </span>
                         )}
                         <span className="truncate">{win.title}</span>
                       </span>
-                      <span className="shrink-0 font-mono text-[9px] tabular-nums text-zinc-500">
+                      <span className="shrink-0 font-mono text-[9px] tabular-nums text-fg-faint">
                         {formatDurationShort(win.durationMs)}
                       </span>
                     </div>
                   ))}
                   {hiddenWindows > 0 && (
-                    <div className="font-mono text-[9px] text-zinc-500">+{hiddenWindows}</div>
+                    <div className="font-mono text-[9px] text-fg-faint">+{hiddenWindows}</div>
                   )}
                 </div>
               </div>
@@ -141,7 +141,7 @@ export function ActivityHoverPopover({
           })}
 
           {hiddenAppCount > 0 && (
-            <div className="font-mono text-[10px] text-zinc-500">+{hiddenAppCount}</div>
+            <div className="font-mono text-[10px] text-fg-faint">+{hiddenAppCount}</div>
           )}
         </div>
       )}

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="ko" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta
@@ -7,9 +7,19 @@
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
     />
     <title>tempo</title>
+    <script>
+      (function () {
+        try {
+          var saved = window.localStorage.getItem("tempo_theme");
+          document.documentElement.dataset.theme = saved === "light" ? "light" : "dark";
+        } catch (e) {
+          document.documentElement.dataset.theme = "dark";
+        }
+      })();
+    </script>
   </head>
   <body
-    class="overflow-hidden overscroll-none bg-[#09090b] text-zinc-100 antialiased selection:bg-indigo-500/30 selection:text-indigo-100"
+    class="overflow-hidden overscroll-none bg-app text-fg antialiased selection:bg-indigo-500/25 selection:text-indigo-950 dark:selection:text-indigo-100"
   >
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>

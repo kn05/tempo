@@ -2,6 +2,8 @@ export type SyncStatus = "local" | "pending" | "synced" | "failed";
 
 export type SyncMode = "subtask" | "fallback_list" | "focus";
 
+export type AppTheme = "dark" | "light";
+
 export type NavTab = "timer" | "timeline" | "ticktick" | "settings";
 
 export interface ActiveWindowInfo {
@@ -145,6 +147,7 @@ export interface AppSettings {
   ticktickTimeZone: string | null;
   ticktickOauthClientId: string | null;
   ticktickOauthRedirectPort: number;
+  theme: AppTheme;
 }
 
 export type TickTickAuthMethod = "oauth2" | "personal_token";

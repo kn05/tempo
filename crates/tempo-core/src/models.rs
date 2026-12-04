@@ -92,6 +92,14 @@ impl SyncStatus {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AppTheme {
+    #[default]
+    Dark,
+    Light,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncMode {
@@ -242,6 +250,9 @@ pub struct AppSettings {
     /// Loopback callback port for TickTick OAuth2 (`http://127.0.0.1:<port>/callback`; 0 = ephemeral).
     #[serde(default = "default_ticktick_oauth_redirect_port")]
     pub ticktick_oauth_redirect_port: u16,
+    /// UI color theme ("dark" default or "light").
+    #[serde(default)]
+    pub theme: AppTheme,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -282,6 +293,7 @@ impl Default for AppSettings {
             ticktick_time_zone: None,
             ticktick_oauth_client_id: None,
             ticktick_oauth_redirect_port: DEFAULT_TICKTICK_OAUTH_REDIRECT_PORT,
+            theme: AppTheme::Dark,
         }
     }
 }
@@ -345,6 +357,7 @@ impl AppSettings {
             ticktick_time_zone: clean_opt(&self.ticktick_time_zone),
             ticktick_oauth_client_id: clean_opt(&self.ticktick_oauth_client_id),
             ticktick_oauth_redirect_port: self.ticktick_oauth_redirect_port,
+            theme: self.theme,
         }
     }
 }

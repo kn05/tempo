@@ -489,8 +489,8 @@ export function TimerBar({
     <header
       className={`relative shrink-0 border-b px-6 backdrop-blur-md transition-colors ${
         runningEntry
-          ? "border-rose-500/20 bg-gradient-to-r from-rose-500/[0.06] via-[#101015] to-[#0d0d11]"
-          : "border-white/[0.06] bg-[#0e0e12]/90 focus-within:border-indigo-500/35 focus-within:bg-[#111117]"
+          ? "border-rose-500/25 bg-gradient-to-r from-rose-500/[0.08] via-header to-header"
+          : "border-line-subtle bg-header/95 focus-within:border-indigo-500/40 focus-within:bg-header-focus"
       }`}
     >
       {/* Active recording hairline accent */}
@@ -535,19 +535,19 @@ export function TimerBar({
                 setDropdownOpen(true);
               }}
               placeholder={runningEntry ? "작업 제목..." : "무엇을 작업 중인가요?"}
-              className="h-10 w-full bg-transparent text-[15px] font-medium text-zinc-100 placeholder:font-normal placeholder:text-zinc-500 focus:outline-none"
+              className="h-10 w-full bg-transparent text-[15px] font-medium text-fg placeholder:font-normal placeholder:text-fg-faint focus:outline-none"
             />
           </div>
 
           {dropdownOpen && suggestions.length > 0 && (
-            <div className="absolute left-0 right-0 top-full z-40 mt-2 max-h-80 overflow-y-auto rounded-xl border border-white/[0.1] bg-[#14141a]/98 p-1.5 shadow-2xl shadow-black/70 backdrop-blur-xl">
+            <div className="shadow-popover absolute left-0 right-0 top-full z-40 mt-2 max-h-80 overflow-y-auto rounded-xl border border-line bg-elevated/98 p-1.5 backdrop-blur-xl">
               {activeToken?.trigger === "@" && (
-                <div className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                <div className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-fg-muted">
                   프로젝트
                 </div>
               )}
               {activeToken?.trigger === "#" && (
-                <div className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                <div className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-fg-muted">
                   태그
                 </div>
               )}
@@ -561,14 +561,14 @@ export function TimerBar({
                 return (
                   <div key={`${item.kind}-${idx}`}>
                     {showTaskHeader && (
-                      <div className="flex items-center gap-1.5 px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                        <CheckSquare className="h-3 w-3 text-indigo-400" />
+                      <div className="flex items-center gap-1.5 px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-fg-muted">
+                        <CheckSquare className="h-3 w-3 text-indigo-500 dark:text-indigo-400" />
                         TickTick
                       </div>
                     )}
                     {showRecentHeader && (
-                      <div className="mt-1 flex items-center gap-1.5 border-t border-white/[0.06] px-2.5 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                        <Clock className="h-3 w-3 text-zinc-500" />
+                      <div className="mt-1 flex items-center gap-1.5 border-t border-line-subtle px-2.5 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider text-fg-muted">
+                        <Clock className="h-3 w-3 text-fg-faint" />
                         최근
                       </div>
                     )}
@@ -581,7 +581,7 @@ export function TimerBar({
                       }}
                       onMouseEnter={() => setHighlightIdx(idx)}
                       className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${
-                        active ? "bg-indigo-500/20 text-zinc-100" : "text-zinc-300 hover:bg-white/[0.05]"
+                        active ? "bg-indigo-500/15 text-fg dark:bg-indigo-500/20" : "text-fg-secondary hover:bg-control"
                       }`}
                     >
                       {item.kind === "project" && (
@@ -593,7 +593,7 @@ export function TimerBar({
                             />
                             <span className="truncate font-medium">{item.project.name}</span>
                           </span>
-                          <span className="font-mono text-[10px] text-zinc-500">
+                          <span className="font-mono text-[10px] text-fg-faint">
                             @{item.project.name}
                           </span>
                         </>
@@ -602,17 +602,17 @@ export function TimerBar({
                       {item.kind === "tag" && (
                         <>
                           <span className="flex min-w-0 items-center gap-2">
-                            <TagIcon className="h-3 w-3 shrink-0 text-indigo-400" />
+                            <TagIcon className="h-3 w-3 shrink-0 text-indigo-500 dark:text-indigo-400" />
                             <span className="truncate">#{item.tag.name}</span>
                           </span>
-                          <span className="text-[10px] text-zinc-500">
+                          <span className="text-[10px] text-fg-faint">
                             {item.tag.source === "ticktick" ? "TickTick" : "Local"}
                           </span>
                         </>
                       )}
 
                       {item.kind === "create-tag" && (
-                        <span className="flex items-center gap-2 font-medium text-indigo-300">
+                        <span className="flex items-center gap-2 font-medium text-indigo-600 dark:text-indigo-300">
                           <Plus className="h-3.5 w-3.5" />
                           <span>#{item.name}</span>
                         </span>
@@ -621,17 +621,17 @@ export function TimerBar({
                       {item.kind === "task" && (
                         <>
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate font-medium text-zinc-100">
+                            <span className="block truncate font-medium text-fg">
                               {item.task.title}
                             </span>
                             {item.task.content && (
-                              <span className="block truncate text-[11px] text-zinc-500">
+                              <span className="block truncate text-[11px] text-fg-muted">
                                 {item.task.content}
                               </span>
                             )}
                           </span>
                           {item.project && (
-                            <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-zinc-400">
+                            <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-fg-muted">
                               <span
                                 className="h-2 w-2 rounded-full"
                                 style={{ backgroundColor: item.project.color ?? "#6366f1" }}
@@ -644,9 +644,9 @@ export function TimerBar({
 
                       {item.kind === "recent" && (
                         <>
-                          <span className="truncate text-zinc-200">{item.entry.description}</span>
+                          <span className="truncate text-fg-secondary">{item.entry.description}</span>
                           {item.project && (
-                            <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-zinc-400">
+                            <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-fg-muted">
                               <span
                                 className="h-2 w-2 rounded-full"
                                 style={{ backgroundColor: item.project.color ?? "#6366f1" }}
@@ -680,12 +680,12 @@ export function TimerBar({
           />
         </div>
 
-        <div className="h-5 w-px shrink-0 bg-white/[0.08]" aria-hidden="true" />
+        <div className="h-5 w-px shrink-0 bg-line-subtle" aria-hidden="true" />
 
         {/* Live Elapsed Clock */}
         <div
           className={`w-[86px] shrink-0 text-right font-mono text-[17px] font-semibold tracking-tight tabular-nums transition-colors ${
-            runningEntry ? "text-rose-300" : "text-zinc-500"
+            runningEntry ? "text-rose-600 dark:text-rose-300" : "text-fg-muted"
           }`}
         >
           {formatDurationHms(elapsedMs)}
@@ -715,7 +715,7 @@ export function TimerBar({
           type="button"
           onClick={() => void onToggleMiniTimer()}
           title="Mini Timer"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-control hover:text-fg"
         >
           <PictureInPicture2 className="h-4 w-4" />
         </button>
@@ -725,13 +725,13 @@ export function TimerBar({
       {showMetadataStrip && (
         <div className="flex flex-wrap items-center gap-1.5 pb-2.5 text-[11px]">
           {linkedTask && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/12 px-2.5 py-0.5 text-indigo-200 ring-1 ring-inset ring-indigo-500/25">
-              <CheckSquare className="h-3 w-3 text-indigo-400" />
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/12 px-2.5 py-0.5 text-indigo-700 ring-1 ring-inset ring-indigo-500/25 dark:text-indigo-200">
+              <CheckSquare className="h-3 w-3 text-indigo-500 dark:text-indigo-400" />
               <span className="max-w-[260px] truncate">{linkedTask.title}</span>
               <button
                 type="button"
                 onClick={() => void handleClearLinkedTask()}
-                className="text-indigo-300/70 transition-colors hover:text-white"
+                className="text-indigo-500/70 transition-colors hover:text-indigo-900 dark:text-indigo-300/70 dark:hover:text-white"
                 title="연결 해제"
               >
                 <X className="h-3 w-3" />
@@ -745,7 +745,7 @@ export function TimerBar({
             return (
               <span
                 key={tag.id}
-                className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-2 py-0.5 text-zinc-300"
+                className="inline-flex items-center gap-1 rounded-full bg-control px-2 py-0.5 text-fg-secondary"
               >
                 <span
                   className="h-1.5 w-1.5 rounded-full"
@@ -755,7 +755,7 @@ export function TimerBar({
                 <button
                   type="button"
                   onClick={() => void handleTagsChange(selectedTagIds.filter((id) => id !== tag.id))}
-                  className="text-zinc-500 transition-colors hover:text-zinc-100"
+                  className="text-fg-muted transition-colors hover:text-fg"
                 >
                   <X className="h-2.5 w-2.5" />
                 </button>
@@ -767,8 +767,8 @@ export function TimerBar({
             <span
               className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 ${
                 inlineMatchedProject
-                  ? "bg-emerald-500/12 text-emerald-300 ring-1 ring-inset ring-emerald-500/25"
-                  : "bg-zinc-800/80 text-zinc-400 ring-1 ring-inset ring-white/[0.08]"
+                  ? "bg-emerald-500/12 text-emerald-700 ring-1 ring-inset ring-emerald-500/25 dark:text-emerald-300"
+                  : "bg-control text-fg-muted ring-1 ring-inset ring-line-subtle"
               }`}
             >
               {inlineMatchedProject ? (
@@ -788,7 +788,7 @@ export function TimerBar({
             return (
               <span
                 key={`inline-${name}`}
-                className="inline-flex items-center gap-0.5 rounded-full bg-sky-500/12 px-2 py-0.5 text-sky-300 ring-1 ring-inset ring-sky-500/25"
+                className="inline-flex items-center gap-0.5 rounded-full bg-sky-500/12 px-2 py-0.5 text-sky-700 ring-1 ring-inset ring-sky-500/25 dark:text-sky-300"
               >
                 {isNew && <Plus className="h-2.5 w-2.5" />}
                 <span>#{name}</span>

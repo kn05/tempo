@@ -136,8 +136,8 @@ export function TagPicker({
           compact ? "h-8 px-2 text-xs" : "h-8 px-2 text-xs"
         } ${
           selectedTagIds.length > 0
-            ? "bg-indigo-500/15 text-indigo-200 ring-1 ring-inset ring-indigo-500/30 hover:bg-indigo-500/20"
-            : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200"
+            ? "bg-indigo-500/15 text-indigo-700 ring-1 ring-inset ring-indigo-500/30 hover:bg-indigo-500/20 dark:text-indigo-200"
+            : "text-fg-muted hover:bg-control hover:text-fg"
         }`}
       >
         <TagIcon className="h-3.5 w-3.5 shrink-0" />
@@ -159,10 +159,10 @@ export function TagPicker({
               left: popoverLayout.left,
               maxHeight: popoverLayout.maxHeight,
             }}
-            className="fixed z-[70] flex w-[272px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-xl border border-white/[0.12] bg-[#14141a]/98 shadow-2xl shadow-black/80 backdrop-blur-xl"
+            className="shadow-popover fixed z-[70] flex w-[272px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-xl border border-line bg-elevated/98 backdrop-blur-xl"
           >
-            <div className="flex shrink-0 items-center gap-2 border-b border-white/[0.07] px-3 py-2">
-              <Search className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+            <div className="flex shrink-0 items-center gap-2 border-b border-line-subtle px-3 py-2">
+              <Search className="h-3.5 w-3.5 shrink-0 text-fg-faint" />
               <input
                 ref={inputRef}
                 type="text"
@@ -179,13 +179,13 @@ export function TagPicker({
                   }
                 }}
                 placeholder="태그 검색 · 추가..."
-                className="min-w-0 flex-1 bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                className="min-w-0 flex-1 bg-transparent text-xs text-fg placeholder:text-fg-faint focus:outline-none"
               />
               {query && (
                 <button
                   type="button"
                   onClick={() => setQuery("")}
-                  className="shrink-0 text-zinc-500 hover:text-zinc-300"
+                  className="shrink-0 text-fg-faint hover:text-fg-secondary"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -198,18 +198,20 @@ export function TagPicker({
                   type="button"
                   disabled={creating}
                   onClick={() => void handleCreate()}
-                  className="mb-1 flex w-full items-center justify-between gap-2 rounded-lg bg-indigo-500/15 px-2.5 py-1.5 text-left text-xs font-medium text-indigo-300 transition-colors hover:bg-indigo-500/25 disabled:opacity-50"
+                  className="mb-1 flex w-full items-center justify-between gap-2 rounded-lg bg-indigo-500/15 px-2.5 py-1.5 text-left text-xs font-medium text-indigo-700 transition-colors hover:bg-indigo-500/25 disabled:opacity-50 dark:text-indigo-300"
                 >
                   <span className="flex min-w-0 items-center gap-1.5">
                     <Plus className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">#{trimmedQuery}</span>
                   </span>
-                  <span className="shrink-0 text-[10px] text-indigo-300/70">Enter</span>
+                  <span className="shrink-0 text-[10px] text-indigo-600/70 dark:text-indigo-300/70">
+                    Enter
+                  </span>
                 </button>
               )}
 
               {filtered.length === 0 && !canCreateNew ? (
-                <div className="px-2.5 py-4 text-center text-xs text-zinc-500">태그 없음</div>
+                <div className="px-2.5 py-4 text-center text-xs text-fg-muted">태그 없음</div>
               ) : (
                 filtered.map((tag) => {
                   const checked = selectedSet.has(tag.id);
@@ -218,8 +220,8 @@ export function TagPicker({
                       key={tag.id}
                       className={`group flex items-center justify-between rounded-lg px-2 py-1.5 text-xs transition-colors ${
                         checked
-                          ? "bg-indigo-500/15 text-indigo-200"
-                          : "text-zinc-200 hover:bg-white/[0.05]"
+                          ? "bg-indigo-500/15 text-indigo-700 dark:text-indigo-200"
+                          : "text-fg-secondary hover:bg-control hover:text-fg"
                       }`}
                     >
                       <button
@@ -230,8 +232,8 @@ export function TagPicker({
                         <span
                           className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
                             checked
-                              ? "border-indigo-400 bg-indigo-500 text-white"
-                              : "border-zinc-700 bg-zinc-950"
+                              ? "border-indigo-500 bg-indigo-500 text-white dark:border-indigo-400"
+                              : "border-line-strong bg-input"
                           }`}
                         >
                           {checked && <Check className="h-2.5 w-2.5" />}
@@ -242,7 +244,7 @@ export function TagPicker({
                         />
                         <span className="truncate">#{tag.name}</span>
                         {tag.source === "ticktick" && (
-                          <span className="shrink-0 text-[9px] font-medium text-zinc-500">TT</span>
+                          <span className="shrink-0 text-[9px] font-medium text-fg-faint">TT</span>
                         )}
                       </button>
 
@@ -256,7 +258,7 @@ export function TagPicker({
                             }
                             void onDeleteTag(tag.id);
                           }}
-                          className="ml-1 shrink-0 rounded p-1 text-zinc-500 opacity-0 transition-opacity hover:bg-rose-500/15 hover:text-rose-400 group-hover:opacity-100"
+                          className="ml-1 shrink-0 rounded p-1 text-fg-muted opacity-0 transition-opacity hover:bg-rose-500/15 hover:text-rose-600 group-hover:opacity-100 dark:hover:text-rose-400"
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>
@@ -268,11 +270,11 @@ export function TagPicker({
             </div>
 
             {selectedTagIds.length > 0 && (
-              <div className="shrink-0 border-t border-white/[0.07] px-2.5 py-1.5 text-right">
+              <div className="shrink-0 border-t border-line-subtle px-2.5 py-1.5 text-right">
                 <button
                   type="button"
                   onClick={() => onChange([])}
-                  className="text-[11px] text-zinc-400 transition-colors hover:text-zinc-200"
+                  className="text-[11px] text-fg-muted transition-colors hover:text-fg"
                 >
                   초기화
                 </button>

@@ -32,6 +32,7 @@ import {
   onEntriesChanged,
   onFocusQuickEntry,
   onIdleReturn,
+  onSettingsChanged,
   onTickTickChanged,
   onTimerChanged,
   processTickTickSyncQueue,
@@ -54,9 +55,11 @@ import {
   matchesAnyProcess,
   processNameMatches,
 } from "./lib/time";
+import { applyThemeToDocument, getStoredTheme, normalizeTheme, THEME_STORAGE_KEY } from "./lib/theme";
 import type {
   ActivityLog,
   AppSettings,
+  AppTheme,
   CreateTimeEntryInput,
   DiscoverableApp,
   IdleResolutionAction,
@@ -104,6 +107,7 @@ function buildSettingsDraft(loaded: AppSettings): SettingsDraft {
     ticktickTimeZone: loaded.ticktickTimeZone ?? "",
     ticktickOauthClientId: loaded.ticktickOauthClientId ?? "",
     ticktickOauthRedirectPort: loaded.ticktickOauthRedirectPort ?? 18492,
+    theme: normalizeTheme(loaded.theme),
   };
 }
 
@@ -115,6 +119,7 @@ interface ToastState {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>("timer");
+  const [theme, setTheme] = useState<AppTheme>(() => getStoredTheme());
   const [status, setStatus] = useState<PlatformStatus | null>(null);
   const [ticktickStatus, setTickTickStatus] = useState<TickTickConnectionStatus | null>(null);
   const [runningEntry, setRunningEntry] = useState<TimeEntry | null>(null);
@@ -173,8 +178,12 @@ export default function App() {
   }, []);
 
   const hydrateSettingsDraft = useCallback((loaded: AppSettings) => {
-    setSettings(loaded);
-    setSettingsDraft(buildSettingsDraft(loaded));
+    const normalizedTheme = normalizeTheme(loaded.theme);
+    const normalizedLoaded: AppSettings = { ...loaded, theme: normalizedTheme };
+    setSettings(normalizedLoaded);
+    setSettingsDraft(buildSettingsDraft(normalizedLoaded));
+    setTheme(normalizedTheme);
+    applyThemeToDocument(normalizedTheme);
   }, []);
 
   const refreshTimelineForDate = useCallback(
@@ -230,6 +239,20 @@ export default function App() {
   }, [hydrateSettingsDraft, refreshTimelineForDate, timelineDate]);
 
   useEffect(() => {
+    applyThemeToDocument(theme);
+  }, [theme]);
+
+  useEffect(() => {
+    function handleStorage(event: StorageEvent) {
+      if (event.key === THEME_STORAGE_KEY && event.newValue) {
+        setTheme(normalizeTheme(event.newValue));
+      }
+    }
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, []);
+
+  useEffect(() => {
     void refresh();
   }, [refresh]);
 
@@ -251,6 +274,7 @@ export default function App() {
     let unlistenEntries: (() => void) | undefined;
     let unlistenFocus: (() => void) | undefined;
     let unlistenTickTick: (() => void) | undefined;
+    let unlistenSettings: (() => void) | undefined;
 
     void onIdleReturn((prompt) => {
       if (!disposed) setIdlePrompt(prompt);
@@ -290,6 +314,15 @@ export default function App() {
       else unlistenTickTick = fn;
     });
 
+    void onSettingsChanged((updated) => {
+      if (!disposed) {
+        hydrateSettingsDraft(updated);
+      }
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenSettings = fn;
+    });
+
     return () => {
       disposed = true;
       unlistenIdle?.();
@@ -297,8 +330,9 @@ export default function App() {
       unlistenEntries?.();
       unlistenFocus?.();
       unlistenTickTick?.();
+      unlistenSettings?.();
     };
-  }, [refresh]);
+  }, [refresh, hydrateSettingsDraft]);
 
   async function handleStart(input: StartTimerInput) {
     await startTimer(input);
@@ -385,6 +419,16 @@ export default function App() {
 
   async function handleToggleMiniTimer() {
     await toggleMiniTimer();
+  }
+
+  async function handleChangeTheme(nextTheme: AppTheme) {
+    setTheme(nextTheme);
+    applyThemeToDocument(nextTheme);
+    setSettingsDraft((prev) => (prev ? { ...prev, theme: nextTheme } : prev));
+    if (settings) {
+      const saved = await updateSettings({ ...settings, theme: nextTheme });
+      setSettings(saved);
+    }
   }
 
   async function handleRequestTickTickSync(entry: TimeEntry, syncMode?: SyncMode) {
@@ -541,6 +585,7 @@ export default function App() {
       ticktickTimeZone: settingsDraft.ticktickTimeZone.trim() || null,
       ticktickOauthClientId: settingsDraft.ticktickOauthClientId.trim() || null,
       ticktickOauthRedirectPort: settingsDraft.ticktickOauthRedirectPort,
+      theme: settingsDraft.theme,
     });
     const nextShortcuts = await getShortcutStatus();
     setShortcutStatus(nextShortcuts);
@@ -550,14 +595,16 @@ export default function App() {
   }
 
   const runtimeLabel = status
-    ? `${status.os}/${status.arch}${status.schemaVersion ? ` · db v${status.schemaVersion}` : ""}`
-    : "";
+    ? `v${__APP_VERSION__} · ${status.os}/${status.arch}${status.schemaVersion ? ` · db v${status.schemaVersion}` : ""}`
+    : `v${__APP_VERSION__}`;
 
   return (
-    <div className="flex h-full w-full overflow-hidden overscroll-none bg-[#09090b] text-zinc-100">
+    <div className="flex h-full w-full overflow-hidden overscroll-none bg-app text-fg">
       <Sidebar
         activeTab={activeTab}
+        theme={theme}
         onSelect={setActiveTab}
+        onToggleTheme={() => void handleChangeTheme(theme === "dark" ? "light" : "dark")}
         onToggleMiniTimer={() => void handleToggleMiniTimer()}
         ticktickStatus={ticktickStatus}
       />
@@ -615,6 +662,7 @@ export default function App() {
             <TimelineView
               selectedDate={timelineDate}
               onChangeDate={setTimelineDate}
+              theme={theme}
               activityLogs={timelineLogs}
               timeEntries={timelineEntries}
               projects={projects}
@@ -656,6 +704,7 @@ export default function App() {
             <SettingsView
               draft={settingsDraft}
               savedSettings={settings}
+              theme={theme}
               projects={projects}
               shortcutStatus={shortcutStatus}
               ticktickStatus={ticktickStatus}
@@ -663,6 +712,7 @@ export default function App() {
               loadingDiscoverableApps={loadingDiscoverableApps}
               runtimeLabel={runtimeLabel}
               savedIndicator={settingsSavedIndicator}
+              onChangeTheme={(nextTheme) => void handleChangeTheme(nextTheme)}
               onChangeDraft={setSettingsDraft}
               onSubmit={handleSaveSettings}
               onResetDraft={() => setSettingsDraft(buildSettingsDraft(settings))}
@@ -676,7 +726,7 @@ export default function App() {
       {idlePrompt && <IdleReturnModal prompt={idlePrompt} onResolve={handleResolveIdle} />}
 
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 flex max-w-sm items-center gap-2.5 rounded-full border border-white/[0.12] bg-[#16161f]/95 py-2 pl-4 pr-2.5 text-xs font-medium text-zinc-200 shadow-2xl shadow-black/70 backdrop-blur-xl">
+        <div className="shadow-popover fixed bottom-5 right-5 z-50 flex max-w-sm items-center gap-2.5 rounded-full border border-line bg-elevated/95 py-2 pl-4 pr-2.5 text-xs font-medium text-fg backdrop-blur-xl">
           <span>{toast.message}</span>
           {toast.actionLabel && toast.onAction && (
             <button
@@ -686,7 +736,7 @@ export default function App() {
                 setToast(null);
                 fn?.();
               }}
-              className="rounded-full bg-indigo-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-300 transition-colors hover:bg-indigo-500/35 hover:text-indigo-100"
+              className="rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-600 transition-colors hover:bg-indigo-500/25 dark:bg-indigo-500/20 dark:text-indigo-300 dark:hover:bg-indigo-500/35 dark:hover:text-indigo-100"
             >
               {toast.actionLabel}
             </button>
@@ -694,7 +744,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setToast(null)}
-            className="rounded-full p-1 text-zinc-500 transition-colors hover:bg-white/[0.08] hover:text-zinc-100"
+            className="rounded-full p-1 text-fg-muted transition-colors hover:bg-control hover:text-fg"
           >
             <X className="h-3 w-3" />
           </button>

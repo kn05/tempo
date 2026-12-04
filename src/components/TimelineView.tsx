@@ -44,6 +44,7 @@ import {
 } from "../lib/timelineLayout";
 import type {
   ActivityLog,
+  AppTheme,
   CreateTimeEntryInput,
   PlatformStatus,
   SyncMode,
@@ -61,6 +62,7 @@ import { TagPicker } from "./TagPicker";
 interface TimelineViewProps {
   selectedDate: Date;
   onChangeDate: (next: Date) => void;
+  theme: AppTheme;
   activityLogs: ActivityLog[];
   timeEntries: TimeEntry[];
   projects: TickTickProject[];
@@ -111,6 +113,7 @@ function formatClusterHeading(block: TimelineBlock): string {
 export function TimelineView({
   selectedDate,
   onChangeDate,
+  theme,
   activityLogs,
   timeEntries,
   projects,
@@ -585,6 +588,7 @@ export function TimelineView({
 
   const currentTimeY = isToday ? tsToY(Math.min(nowMs, dayEndMs)) : null;
   const maxTopAppMs = summary.topApps[0]?.durationMs ?? 1;
+  const isLight = theme === "light";
   const inspectedProject = inspectedEntry?.ticktickProjectId
     ? (projectMap.get(inspectedEntry.ticktickProjectId) ?? null)
     : null;
@@ -594,23 +598,23 @@ export function TimelineView({
       {/* Compact Navigation & Zoom Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <div className="inline-flex h-8 items-center rounded-lg border border-white/[0.08] bg-white/[0.03]">
+          <div className="inline-flex h-8 items-center rounded-lg border border-line bg-surface">
             <button
               type="button"
               onClick={() => onChangeDate(addDays(selectedDate, -1))}
-              className="flex h-full items-center px-2 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-100"
+              className="flex h-full items-center px-2 text-fg-muted transition-colors hover:bg-control hover:text-fg"
               title="이전 날"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <div className="px-3 text-xs font-semibold tracking-tight text-zinc-100">
+            <div className="px-3 text-xs font-semibold tracking-tight text-fg">
               {formatFullDateKorean(selectedDate)}
             </div>
             <button
               type="button"
               onClick={() => onChangeDate(addDays(selectedDate, 1))}
               disabled={isToday}
-              className="flex h-full items-center px-2 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-100 disabled:opacity-30"
+              className="flex h-full items-center px-2 text-fg-muted transition-colors hover:bg-control hover:text-fg disabled:opacity-30"
               title="다음 날"
             >
               <ChevronRight className="h-4 w-4" />
@@ -621,7 +625,7 @@ export function TimelineView({
             <button
               type="button"
               onClick={() => onChangeDate(new Date())}
-              className="h-8 rounded-lg bg-indigo-500/12 px-2.5 text-xs font-medium text-indigo-300 ring-1 ring-inset ring-indigo-500/25 transition-colors hover:bg-indigo-500/20"
+              className="h-8 rounded-lg bg-indigo-500/12 px-2.5 text-xs font-medium text-indigo-700 ring-1 ring-inset ring-indigo-500/25 transition-colors hover:bg-indigo-500/20 dark:text-indigo-300"
             >
               오늘
             </button>
@@ -630,7 +634,7 @@ export function TimelineView({
 
         <div className="flex items-center gap-2">
           <div
-            className="inline-flex h-8 items-center rounded-lg border border-white/[0.08] bg-white/[0.03] p-0.5 text-xs"
+            className="inline-flex h-8 items-center rounded-lg border border-line bg-surface p-0.5 text-xs"
             title="Ctrl + 휠"
           >
             {ZOOM_OPTIONS.map((opt) => (
@@ -640,8 +644,8 @@ export function TimelineView({
                 onClick={() => handleZoomChange(opt.pxPerHour)}
                 className={`h-7 rounded-md px-2.5 font-mono text-[11px] font-medium transition-colors ${
                   pxPerHour === opt.pxPerHour
-                    ? "bg-white/[0.12] text-zinc-100"
-                    : "text-zinc-500 hover:text-zinc-300"
+                    ? "bg-active text-fg"
+                    : "text-fg-muted hover:text-fg"
                 }`}
               >
                 {opt.label}
@@ -653,7 +657,7 @@ export function TimelineView({
             type="button"
             onClick={() => void onRefresh()}
             title="새로고침"
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03] text-zinc-400 transition-colors hover:bg-white/[0.07] hover:text-zinc-100"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface text-fg-muted transition-colors hover:bg-control hover:text-fg"
           >
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
@@ -663,25 +667,25 @@ export function TimelineView({
       {/* Main Workspace: Full-Height 2-Track Canvas + Contextual Visual Rail */}
       <div className="flex min-h-0 flex-1 flex-col gap-5 lg:flex-row">
         {/* Left: 2-Track Vertical Timeline */}
-        <div className="flex min-h-[480px] min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-white/[0.07] bg-[#0d0d11]">
+        <div className="flex min-h-[480px] min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-line-subtle bg-timeline">
           {/* Whisper-Quiet Column Headers */}
-          <div className="grid h-9 shrink-0 grid-cols-[56px_1fr_1fr] border-b border-white/[0.06] bg-white/[0.02] text-xs">
-            <div className="border-r border-white/[0.06]" />
-            <div className="flex items-center justify-between border-r border-white/[0.06] px-3">
-              <span className="flex items-center gap-2 font-medium text-zinc-300">
-                <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />
+          <div className="grid h-9 shrink-0 grid-cols-[56px_1fr_1fr] border-b border-line-subtle bg-surface-subtle/80 text-xs">
+            <div className="border-r border-line-subtle" />
+            <div className="flex items-center justify-between border-r border-line-subtle px-3">
+              <span className="flex items-center gap-2 font-medium text-fg-secondary">
+                <span className="h-1.5 w-1.5 rounded-full bg-sky-500 dark:bg-sky-400" />
                 <span>활동</span>
               </span>
-              <span className="font-mono text-[11px] tabular-nums text-zinc-500">
+              <span className="font-mono text-[11px] tabular-nums text-fg-muted">
                 {summary.activeMs > 0 ? formatDurationShort(summary.activeMs) : "—"}
               </span>
             </div>
             <div className="flex items-center justify-between px-3">
-              <span className="flex items-center gap-2 font-medium text-zinc-300">
-                <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" />
+              <span className="flex items-center gap-2 font-medium text-fg-secondary">
+                <span className="h-1.5 w-1.5 rounded-full bg-indigo-500 dark:bg-indigo-400" />
                 <span>기록</span>
               </span>
-              <span className="font-mono text-[11px] tabular-nums text-indigo-300/80">
+              <span className="font-mono text-[11px] tabular-nums text-indigo-600 dark:text-indigo-300/85">
                 {summary.trackedMs > 0 ? formatDurationShort(summary.trackedMs) : "—"}
               </span>
             </div>
@@ -702,18 +706,18 @@ export function TimelineView({
                 style={{ height: `${totalHeightPx}px` }}
               >
                 {/* Hour Gutter */}
-                <div className="relative select-none border-r border-white/[0.06] bg-black/20">
+                <div className="relative select-none border-r border-line-subtle bg-timeline-gutter">
                   {HOURS.map((hour) => (
                     <div key={hour}>
                       <div
-                        className="absolute left-0 right-0 pr-2.5 text-right font-mono text-[10px] tabular-nums text-zinc-500"
+                        className="absolute left-0 right-0 pr-2.5 text-right font-mono text-[10px] tabular-nums text-fg-muted"
                         style={{ top: `${hour * pxPerHour - 6}px` }}
                       >
                         {hour > 0 ? `${String(hour).padStart(2, "0")}:00` : ""}
                       </div>
                       {pxPerHour >= 240 && (
                         <div
-                          className="absolute left-0 right-0 pr-2.5 text-right font-mono text-[9px] tabular-nums text-zinc-600"
+                          className="absolute left-0 right-0 pr-2.5 text-right font-mono text-[9px] tabular-nums text-fg-faint"
                           style={{ top: `${hour * pxPerHour + pxPerHour / 2 - 5}px` }}
                         >
                           {`${String(hour).padStart(2, "0")}:30`}
@@ -731,28 +735,28 @@ export function TimelineView({
                   onPointerUp={handleTrackPointerUp}
                   onPointerCancel={() => setDragBand(null)}
                   onMouseLeave={() => setHoveredState(null)}
-                  className="relative cursor-crosshair select-none border-r border-white/[0.06]"
+                  className="relative cursor-crosshair select-none border-r border-line-subtle"
                 >
                   {HOURS.map((hour) => (
                     <div key={hour}>
                       <div
-                        className="pointer-events-none absolute left-0 right-0 border-t border-white/[0.05]"
+                        className="pointer-events-none absolute left-0 right-0 border-t border-grid-hour"
                         style={{ top: `${hour * pxPerHour}px` }}
                       />
                       {pxPerHour >= 120 && (
                         <div
-                          className="pointer-events-none absolute left-0 right-0 border-t border-dashed border-white/[0.025]"
+                          className="pointer-events-none absolute left-0 right-0 border-t border-dashed border-grid-half"
                           style={{ top: `${hour * pxPerHour + pxPerHour / 2}px` }}
                         />
                       )}
                       {pxPerHour >= 240 && (
                         <>
                           <div
-                            className="pointer-events-none absolute left-0 right-0 border-t border-dotted border-white/[0.02]"
+                            className="pointer-events-none absolute left-0 right-0 border-t border-dotted border-grid-quarter"
                             style={{ top: `${hour * pxPerHour + pxPerHour / 4}px` }}
                           />
                           <div
-                            className="pointer-events-none absolute left-0 right-0 border-t border-dotted border-white/[0.02]"
+                            className="pointer-events-none absolute left-0 right-0 border-t border-dotted border-grid-quarter"
                             style={{ top: `${hour * pxPerHour + (pxPerHour * 3) / 4}px` }}
                           />
                         </>
@@ -785,7 +789,7 @@ export function TimelineView({
                         height: `${Math.max(16, tsToY(customRange.endMs) - tsToY(customRange.startMs))}px`,
                       }}
                     >
-                      <div className="px-2 py-0.5 font-mono text-[10px] tabular-nums text-indigo-200">
+                      <div className="px-2 py-0.5 font-mono text-[10px] tabular-nums text-indigo-700 dark:text-indigo-200">
                         {formatTimeHm(customRange.startMs)}–{formatTimeHm(customRange.endMs)}
                       </div>
                     </div>
@@ -813,25 +817,39 @@ export function TimelineView({
                       block.kind === "idle"
                         ? undefined
                         : block.kind === "cluster"
-                          ? "rgba(22, 22, 29, 0.94)"
-                          : "#12151f";
+                          ? isLight
+                            ? "rgba(243, 245, 250, 0.96)"
+                            : "rgba(42, 46, 60, 0.94)"
+                          : isLight
+                            ? "#ffffff"
+                            : "#262a37";
 
                     const accentOverlay =
                       block.kind === "single" && dominantStyle
-                        ? `linear-gradient(90deg, ${dominantStyle.bg}, rgba(20, 20, 26, 0.88) 80%)`
+                        ? isLight
+                          ? `linear-gradient(90deg, ${dominantStyle.lightBg}, rgba(255, 255, 255, 0.92) 82%)`
+                          : `linear-gradient(90deg, ${dominantStyle.bg}, rgba(38, 42, 55, 0.9) 82%)`
                         : block.kind === "idle"
-                          ? "repeating-linear-gradient(-45deg, rgba(245, 158, 11, 0.14), rgba(245, 158, 11, 0.14) 6px, rgba(20, 20, 26, 0.9) 6px, rgba(20, 20, 26, 0.9) 12px)"
+                          ? isLight
+                            ? "repeating-linear-gradient(-45deg, rgba(245, 158, 11, 0.16), rgba(245, 158, 11, 0.16) 6px, rgba(255, 251, 235, 0.95) 6px, rgba(255, 251, 235, 0.95) 12px)"
+                            : "repeating-linear-gradient(-45deg, rgba(245, 158, 11, 0.18), rgba(245, 158, 11, 0.18) 6px, rgba(38, 42, 55, 0.9) 6px, rgba(38, 42, 55, 0.9) 12px)"
                           : undefined;
 
                     const borderColor = isFullySelected
-                      ? "#818cf8"
+                      ? "#6366f1"
                       : isPartiallySelected
-                        ? "rgba(129, 140, 248, 0.65)"
+                        ? "rgba(99, 102, 241, 0.65)"
                         : block.kind === "idle"
-                          ? "rgba(245, 158, 11, 0.3)"
+                          ? isLight
+                            ? "rgba(217, 119, 6, 0.35)"
+                            : "rgba(245, 158, 11, 0.34)"
                           : block.kind === "cluster"
-                            ? "rgba(255, 255, 255, 0.09)"
-                            : dominantStyle?.border ?? "rgba(255, 255, 255, 0.09)";
+                            ? isLight
+                              ? "rgba(15, 23, 42, 0.12)"
+                              : "rgba(255, 255, 255, 0.12)"
+                            : isLight
+                              ? dominantStyle?.lightBorder ?? "rgba(15, 23, 42, 0.12)"
+                              : dominantStyle?.border ?? "rgba(255, 255, 255, 0.12)";
 
                     return (
                       <button
@@ -857,10 +875,10 @@ export function TimelineView({
                           isSliver ? "rounded-[3px] px-0" : "rounded-md px-2"
                         } ${block.kind === "single" ? "border-l-[3px]" : ""} ${
                           isFullySelected
-                            ? "z-20 ring-2 ring-indigo-400/90"
+                            ? "z-20 ring-2 ring-indigo-500/80 dark:ring-indigo-400/90"
                             : isPartiallySelected
-                              ? "z-20 ring-1 ring-indigo-400/70"
-                              : "hover:z-20 hover:brightness-115"
+                              ? "z-20 ring-1 ring-indigo-500/60 dark:ring-indigo-400/70"
+                              : "hover:z-20 hover:brightness-98 dark:hover:brightness-110"
                         }`}
                       >
                         {isSliver ? (
@@ -913,10 +931,16 @@ export function TimelineView({
                                   style={{
                                     color:
                                       block.kind === "idle"
-                                        ? "#fcd34d"
+                                        ? isLight
+                                          ? "#b45309"
+                                          : "#fcd34d"
                                         : block.kind === "cluster"
-                                          ? "#e4e4e7"
-                                          : dominantStyle?.text ?? "#e4e4e7",
+                                          ? isLight
+                                            ? "#18181b"
+                                            : "#eef0f6"
+                                          : isLight
+                                            ? dominantStyle?.lightText ?? "#18181b"
+                                            : dominantStyle?.text ?? "#eef0f6",
                                   }}
                                 >
                                   {block.kind === "idle"
@@ -927,7 +951,7 @@ export function TimelineView({
                                 </span>
                               </div>
 
-                              <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] leading-none tabular-nums text-zinc-400">
+                              <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] leading-none tabular-nums text-fg-muted">
                                 {formatDurationShort(block.endMs - block.startMs)}
                                 {isFullySelected && (
                                   <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-indigo-500 text-white">
@@ -938,17 +962,17 @@ export function TimelineView({
                             </div>
 
                             {isTall && block.kind === "single" && block.dominantWindowTitle && (
-                              <div className="mt-0.5 truncate pl-[22px] text-[10px] text-zinc-400">
+                              <div className="mt-0.5 truncate pl-[22px] text-[10px] text-fg-muted">
                                 {block.dominantWindowTitle}
                               </div>
                             )}
 
                             {isTall && block.kind === "cluster" && (
-                              <div className="mt-0.5 flex items-center gap-2 truncate text-[10px] text-zinc-400">
+                              <div className="mt-0.5 flex items-center gap-2 truncate text-[10px] text-fg-muted">
                                 {block.apps.slice(0, 3).map((app) => (
                                   <span key={app.processKey} className="truncate">
                                     {app.label}{" "}
-                                    <span className="font-mono text-[9px] text-zinc-500">
+                                    <span className="font-mono text-[9px] text-fg-faint">
                                       {formatDurationShort(app.durationMs)}
                                     </span>
                                   </span>
@@ -988,27 +1012,27 @@ export function TimelineView({
                 </div>
 
                 {/* Track 2: Confirmed Time Entries */}
-                <div className="relative bg-white/[0.01]">
+                <div className="relative bg-surface-subtle/30">
                   {HOURS.map((hour) => (
                     <div key={hour}>
                       <div
-                        className="pointer-events-none absolute left-0 right-0 border-t border-white/[0.05]"
+                        className="pointer-events-none absolute left-0 right-0 border-t border-grid-hour"
                         style={{ top: `${hour * pxPerHour}px` }}
                       />
                       {pxPerHour >= 120 && (
                         <div
-                          className="pointer-events-none absolute left-0 right-0 border-t border-dashed border-white/[0.025]"
+                          className="pointer-events-none absolute left-0 right-0 border-t border-dashed border-grid-half"
                           style={{ top: `${hour * pxPerHour + pxPerHour / 2}px` }}
                         />
                       )}
                       {pxPerHour >= 240 && (
                         <>
                           <div
-                            className="pointer-events-none absolute left-0 right-0 border-t border-dotted border-white/[0.02]"
+                            className="pointer-events-none absolute left-0 right-0 border-t border-dotted border-grid-quarter"
                             style={{ top: `${hour * pxPerHour + pxPerHour / 4}px` }}
                           />
                           <div
-                            className="pointer-events-none absolute left-0 right-0 border-t border-dotted border-white/[0.02]"
+                            className="pointer-events-none absolute left-0 right-0 border-t border-dotted border-grid-quarter"
                             style={{ top: `${hour * pxPerHour + (pxPerHour * 3) / 4}px` }}
                           />
                         </>
@@ -1059,22 +1083,22 @@ export function TimelineView({
                           item.heightPx < 30 ? "py-0.5" : "py-1"
                         } ${
                           selected
-                            ? "z-20 border-indigo-400/80 bg-indigo-500/20 ring-2 ring-indigo-400/50"
+                            ? "z-20 border-indigo-500/80 bg-indigo-500/15 ring-2 ring-indigo-500/40 dark:border-indigo-400/80 dark:bg-indigo-500/20 dark:ring-indigo-400/50"
                             : isRunning
                               ? "border-rose-500/35 bg-rose-500/12 hover:bg-rose-500/18"
-                              : "border-white/[0.09] bg-[#16161f] hover:border-white/[0.16] hover:bg-[#1c1c28]"
+                              : "border-line bg-entry hover:border-line-strong hover:bg-entry-hover"
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1.5">
-                          <span className="truncate text-[11.5px] font-semibold text-zinc-100">
+                          <span className="truncate text-[11.5px] font-semibold text-fg">
                             {item.entry.description || "(Untitled)"}
                           </span>
-                          <span className="shrink-0 font-mono text-[10px] tabular-nums text-zinc-400">
+                          <span className="shrink-0 font-mono text-[10px] tabular-nums text-fg-muted">
                             {formatDurationShort(item.endMs - item.startMs)}
                           </span>
                         </div>
                         {item.heightPx >= 36 && (
-                          <div className="mt-0.5 flex items-center gap-2 text-[10px] text-zinc-400">
+                          <div className="mt-0.5 flex items-center gap-2 text-[10px] text-fg-muted">
                             {project && (
                               <span className="inline-flex items-center gap-1 truncate">
                                 <span
@@ -1088,7 +1112,7 @@ export function TimelineView({
                               (item.entry.syncMode === "focus" &&
                               item.entry.syncStatus === "synced" ? (
                                 <span title="TickTick Focus 동기화 완료">
-                                  <Flame className="h-3 w-3 shrink-0 text-amber-400" />
+                                  <Flame className="h-3 w-3 shrink-0 text-amber-500 dark:text-amber-400" />
                                 </span>
                               ) : (
                                 <span
@@ -1099,10 +1123,10 @@ export function TimelineView({
                                   }
                                   className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                                     item.entry.syncStatus === "synced"
-                                      ? "bg-emerald-400"
+                                      ? "bg-emerald-500 dark:bg-emerald-400"
                                       : item.entry.syncStatus === "pending"
-                                        ? "bg-amber-400"
-                                        : "bg-rose-400"
+                                        ? "bg-amber-500 dark:bg-amber-400"
+                                        : "bg-rose-500 dark:bg-rose-400"
                                   }`}
                                 />
                               ))}
@@ -1135,17 +1159,17 @@ export function TimelineView({
         {/* Right Contextual Rail: Selection Converter | Entry Editor | Visual Day Overview */}
         <aside className="w-full shrink-0 lg:min-h-0 lg:w-72 lg:overflow-x-hidden lg:overflow-y-auto lg:overscroll-none xl:w-80">
           {activeSelectionRange ? (
-            <div className="sticky top-0 overflow-hidden rounded-xl border border-indigo-500/35 bg-[#121218] shadow-2xl">
+            <div className="shadow-popover sticky top-0 overflow-hidden rounded-xl border border-indigo-500/35 bg-elevated">
               <div className="h-[2px] w-full bg-gradient-to-r from-indigo-500 via-indigo-400 to-sky-400" />
               <div className="space-y-4 p-4">
                 {/* Selection Range Hero */}
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="font-mono text-xs tabular-nums text-indigo-300">
+                    <div className="font-mono text-xs tabular-nums text-indigo-600 dark:text-indigo-300">
                       {formatTimeHm(activeSelectionRange.startMs)} –{" "}
                       {formatTimeHm(activeSelectionRange.endMs)}
                     </div>
-                    <div className="mt-0.5 font-mono text-xl font-semibold tracking-tight tabular-nums text-zinc-100">
+                    <div className="mt-0.5 font-mono text-xl font-semibold tracking-tight tabular-nums text-fg">
                       {formatDurationHms(
                         activeSelectionRange.endMs - activeSelectionRange.startMs,
                       )}
@@ -1154,7 +1178,7 @@ export function TimelineView({
                   <button
                     type="button"
                     onClick={clearSelection}
-                    className="rounded-lg p-1 text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
+                    className="rounded-lg p-1 text-fg-muted transition-colors hover:bg-control hover:text-fg"
                     title="닫기"
                   >
                     <X className="h-4 w-4" />
@@ -1167,11 +1191,11 @@ export function TimelineView({
                     {selectedAppBreakdown.map((app) => (
                       <span
                         key={app.isIdle ? "idle" : app.processName}
-                        className="group inline-flex items-center gap-1.5 rounded-full bg-white/[0.05] py-0.5 pl-1 pr-2 text-[10.5px] text-zinc-300"
+                        className="group inline-flex items-center gap-1.5 rounded-full bg-control py-0.5 pl-1 pr-2 text-[10.5px] text-fg-secondary"
                       >
                         <AppBadgeIcon processName={app.processName} isIdle={app.isIdle} size="xs" />
                         <span>{app.isIdle ? "유휴" : cleanProcessLabel(app.processName)}</span>
-                        <span className="font-mono text-[10px] tabular-nums text-zinc-500">
+                        <span className="font-mono text-[10px] tabular-nums text-fg-faint">
                           {formatDurationShort(app.durationMs)}
                         </span>
                         {!app.isIdle && (
@@ -1191,7 +1215,7 @@ export function TimelineView({
                               );
                               void onExcludeProcess(app.processName);
                             }}
-                            className="-mr-0.5 rounded-full p-0.5 text-zinc-500 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
+                            className="-mr-0.5 rounded-full p-0.5 text-fg-muted transition-colors hover:bg-rose-500/20 hover:text-rose-600 dark:hover:text-rose-300"
                           >
                             <EyeOff className="h-2.5 w-2.5" />
                           </button>
@@ -1203,19 +1227,19 @@ export function TimelineView({
 
                 {/* Quick-Pick Window Suggestions */}
                 {selectedWindowBreakdown.length > 0 && (
-                  <div className="max-h-28 space-y-0.5 overflow-y-auto rounded-lg bg-black/25 p-1.5">
+                  <div className="max-h-28 space-y-0.5 overflow-y-auto rounded-lg bg-surface-subtle p-1.5">
                     {selectedWindowBreakdown.map((win) => (
                       <button
                         key={`${win.processName}-${win.title}`}
                         type="button"
                         onClick={() => setDraftDesc(win.title)}
-                        className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-[11px] text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-100"
+                        className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-[11px] text-fg-muted transition-colors hover:bg-control hover:text-fg"
                       >
                         <span className="flex min-w-0 items-center gap-1.5">
                           <AppBadgeIcon processName={win.processName} size="xs" />
                           <span className="truncate">{win.title}</span>
                         </span>
-                        <span className="shrink-0 font-mono text-[9.5px] tabular-nums text-zinc-500">
+                        <span className="shrink-0 font-mono text-[9.5px] tabular-nums text-fg-faint">
                           {formatDurationShort(win.durationMs)}
                         </span>
                       </button>
@@ -1230,7 +1254,7 @@ export function TimelineView({
                     value={draftDesc}
                     onChange={(e) => setDraftDesc(e.target.value)}
                     placeholder="작업 제목"
-                    className="h-9 w-full rounded-lg border border-white/[0.09] bg-zinc-950/90 px-3 text-xs font-medium text-zinc-100 placeholder:font-normal placeholder:text-zinc-500 focus:border-indigo-500/70 focus:outline-none"
+                    className="h-9 w-full rounded-lg border border-line bg-input px-3 text-xs font-medium text-fg placeholder:font-normal placeholder:text-fg-faint focus:border-indigo-500/70 focus:outline-none"
                   />
 
                   <div className="grid grid-cols-2 gap-2">
@@ -1238,13 +1262,13 @@ export function TimelineView({
                       type="time"
                       value={draftStartHm}
                       onChange={(e) => setDraftStartHm(e.target.value)}
-                      className="h-8 w-full rounded-lg border border-white/[0.08] bg-zinc-950/90 px-2.5 font-mono text-xs text-zinc-100 focus:border-indigo-500/70 focus:outline-none"
+                      className="h-8 w-full rounded-lg border border-line bg-input px-2.5 font-mono text-xs text-fg focus:border-indigo-500/70 focus:outline-none"
                     />
                     <input
                       type="time"
                       value={draftEndHm}
                       onChange={(e) => setDraftEndHm(e.target.value)}
-                      className="h-8 w-full rounded-lg border border-white/[0.08] bg-zinc-950/90 px-2.5 font-mono text-xs text-zinc-100 focus:border-indigo-500/70 focus:outline-none"
+                      className="h-8 w-full rounded-lg border border-line bg-input px-2.5 font-mono text-xs text-fg focus:border-indigo-500/70 focus:outline-none"
                     />
                   </div>
 
@@ -1280,7 +1304,7 @@ export function TimelineView({
                         return (
                           <span
                             key={tag.id}
-                            className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-zinc-300"
+                            className="rounded bg-control px-1.5 py-0.5 text-[10px] text-fg-secondary"
                           >
                             #{tag.name}
                           </span>
@@ -1290,7 +1314,7 @@ export function TimelineView({
                   )}
 
                   <div className="relative flex items-center">
-                    <CheckSquare className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-indigo-400/80" />
+                    <CheckSquare className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-indigo-500/80 dark:text-indigo-400/80" />
                     <select
                       value={draftTaskId ?? ""}
                       onChange={(e) => {
@@ -1304,7 +1328,7 @@ export function TimelineView({
                           }
                         }
                       }}
-                      className="h-8 w-full rounded-lg border border-white/[0.08] bg-zinc-950/90 pl-8 pr-2.5 text-xs text-zinc-200 focus:border-indigo-500/70 focus:outline-none"
+                      className="h-8 w-full rounded-lg border border-line bg-input pl-8 pr-2.5 text-xs text-fg focus:border-indigo-500/70 focus:outline-none"
                     >
                       <option value="">TickTick 태스크 없음</option>
                       {openTasks
@@ -1322,18 +1346,20 @@ export function TimelineView({
                   </div>
 
                   {draftTaskId && (
-                    <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-xs text-zinc-300">
+                    <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-xs text-fg-secondary">
                       <input
                         type="checkbox"
                         checked={draftCompleteParent}
                         onChange={(e) => setDraftCompleteParent(e.target.checked)}
-                        className="rounded border-zinc-600 bg-zinc-900 accent-indigo-500"
+                        className="rounded border-line-strong bg-input accent-indigo-500"
                       />
                       <span>원 태스크 완료</span>
                     </label>
                   )}
 
-                  {draftError && <p className="text-xs text-rose-400">{draftError}</p>}
+                  {draftError && (
+                    <p className="text-xs text-rose-600 dark:text-rose-400">{draftError}</p>
+                  )}
 
                   <div className="space-y-2 pt-1">
                     <div className="grid grid-cols-2 gap-2">
@@ -1351,7 +1377,7 @@ export function TimelineView({
                         disabled={saving}
                         onClick={() => void handleConvertSelection("focus")}
                         title="TickTick 타임라인 Focus(타이밍) 기록으로 등록"
-                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-amber-500/15 px-3 text-xs font-semibold text-amber-300 ring-1 ring-inset ring-amber-500/35 transition-colors hover:bg-amber-500/25 disabled:opacity-50"
+                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-amber-500/15 px-3 text-xs font-semibold text-amber-800 ring-1 ring-inset ring-amber-500/35 transition-colors hover:bg-amber-500/25 disabled:opacity-50 dark:text-amber-300"
                       >
                         <Flame className="h-3.5 w-3.5" />
                         Focus 등록
@@ -1361,7 +1387,7 @@ export function TimelineView({
                       type="button"
                       disabled={saving}
                       onClick={() => void handleConvertSelection(preferredTaskSyncMode)}
-                      className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-500/10 px-3 text-[11.5px] font-medium text-emerald-300 ring-1 ring-inset ring-emerald-500/25 transition-colors hover:bg-emerald-500/20 disabled:opacity-50"
+                      className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-500/12 px-3 text-[11.5px] font-medium text-emerald-700 ring-1 ring-inset ring-emerald-500/25 transition-colors hover:bg-emerald-500/20 disabled:opacity-50 dark:bg-emerald-500/10 dark:text-emerald-300"
                     >
                       <CloudUpload className="h-3.5 w-3.5" />
                       {preferredTaskSyncMode === "fallback_list"
@@ -1373,7 +1399,7 @@ export function TimelineView({
               </div>
             </div>
           ) : inspectedEntry ? (
-            <div className="sticky top-0 overflow-hidden rounded-xl border border-white/[0.1] bg-[#121218] shadow-2xl">
+            <div className="shadow-popover sticky top-0 overflow-hidden rounded-xl border border-line bg-elevated">
               <div
                 className="h-[2px] w-full"
                 style={{
@@ -1386,11 +1412,11 @@ export function TimelineView({
               <div className="space-y-3 p-4">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="font-mono text-xs tabular-nums text-zinc-400">
+                    <div className="font-mono text-xs tabular-nums text-fg-muted">
                       {formatTimeHm(inspectedEntry.startedAt)} –{" "}
                       {inspectedEntry.endedAt !== null ? formatTimeHm(inspectedEntry.endedAt) : "지금"}
                     </div>
-                    <div className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-zinc-100">
+                    <div className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-fg">
                       {formatDurationHms(
                         Math.max(0, (inspectedEntry.endedAt ?? nowMs) - inspectedEntry.startedAt),
                       )}
@@ -1399,7 +1425,7 @@ export function TimelineView({
                   <button
                     type="button"
                     onClick={() => setInspectedEntryId(null)}
-                    className="rounded-lg p-1 text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
+                    className="rounded-lg p-1 text-fg-muted transition-colors hover:bg-control hover:text-fg"
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -1409,7 +1435,7 @@ export function TimelineView({
                   type="text"
                   value={entryEditDesc}
                   onChange={(e) => setEntryEditDesc(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-white/[0.09] bg-zinc-950/90 px-3 text-xs font-medium text-zinc-100 focus:border-indigo-500/70 focus:outline-none"
+                  className="h-9 w-full rounded-lg border border-line bg-input px-3 text-xs font-medium text-fg focus:border-indigo-500/70 focus:outline-none"
                 />
 
                 <div className="grid grid-cols-2 gap-2">
@@ -1417,18 +1443,18 @@ export function TimelineView({
                     type="time"
                     value={entryEditStartHm}
                     onChange={(e) => setEntryEditStartHm(e.target.value)}
-                    className="h-8 rounded-lg border border-white/[0.08] bg-zinc-950/90 px-2.5 font-mono text-xs text-zinc-100 focus:border-indigo-500/70 focus:outline-none"
+                    className="h-8 rounded-lg border border-line bg-input px-2.5 font-mono text-xs text-fg focus:border-indigo-500/70 focus:outline-none"
                   />
                   {inspectedEntry.endedAt !== null ? (
                     <input
                       type="time"
                       value={entryEditEndHm}
                       onChange={(e) => setEntryEditEndHm(e.target.value)}
-                      className="h-8 rounded-lg border border-white/[0.08] bg-zinc-950/90 px-2.5 font-mono text-xs text-zinc-100 focus:border-indigo-500/70 focus:outline-none"
+                      className="h-8 rounded-lg border border-line bg-input px-2.5 font-mono text-xs text-fg focus:border-indigo-500/70 focus:outline-none"
                     />
                   ) : (
-                    <span className="flex h-8 items-center justify-center gap-1.5 rounded-lg bg-rose-500/15 text-xs font-medium text-rose-300">
-                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
+                    <span className="flex h-8 items-center justify-center gap-1.5 rounded-lg bg-rose-500/15 text-xs font-medium text-rose-700 dark:text-rose-300">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-500 dark:bg-rose-400" />
                       진행 중
                     </span>
                   )}
@@ -1466,7 +1492,7 @@ export function TimelineView({
                       return (
                         <span
                           key={tag.id}
-                          className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-zinc-300"
+                          className="rounded bg-control px-1.5 py-0.5 text-[10px] text-fg-secondary"
                         >
                           #{tag.name}
                         </span>
@@ -1476,7 +1502,7 @@ export function TimelineView({
                 )}
 
                 <div className="relative flex items-center">
-                  <CheckSquare className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-indigo-400/80" />
+                  <CheckSquare className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-indigo-500/80 dark:text-indigo-400/80" />
                   <select
                     value={entryEditTaskId ?? ""}
                     onChange={(e) => {
@@ -1489,7 +1515,7 @@ export function TimelineView({
                         }
                       }
                     }}
-                    className="h-8 w-full rounded-lg border border-white/[0.08] bg-zinc-950/90 pl-8 pr-2.5 text-xs text-zinc-200 focus:border-indigo-500/70 focus:outline-none"
+                    className="h-8 w-full rounded-lg border border-line bg-input pl-8 pr-2.5 text-xs text-fg focus:border-indigo-500/70 focus:outline-none"
                   >
                     <option value="">TickTick 태스크 없음</option>
                     {openTasks
@@ -1507,23 +1533,23 @@ export function TimelineView({
                 </div>
 
                 {entryEditTaskId && (
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-300">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-fg-secondary">
                     <input
                       type="checkbox"
                       checked={entryEditCompleteParent}
                       onChange={(e) => setEntryEditCompleteParent(e.target.checked)}
-                      className="rounded border-zinc-600 bg-zinc-900 accent-indigo-500"
+                      className="rounded border-line-strong bg-input accent-indigo-500"
                     />
                     <span>원 태스크 완료</span>
                   </label>
                 )}
 
                 {inspectedEntry.syncStatus !== "local" && (
-                  <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+                  <div className="flex items-center gap-1.5 text-[11px] text-fg-muted">
                     {inspectedEntry.syncMode === "focus" ? (
-                      <Flame className="h-3.5 w-3.5 text-amber-400" />
+                      <Flame className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
                     ) : (
-                      <CloudUpload className="h-3.5 w-3.5 text-emerald-400" />
+                      <CloudUpload className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                     )}
                     <span>
                       {inspectedEntry.syncMode === "focus" ? "Focus" : "TickTick"} ·{" "}
@@ -1536,14 +1562,14 @@ export function TimelineView({
                   </div>
                 )}
 
-                <div className="space-y-2 border-t border-white/[0.06] pt-3">
+                <div className="space-y-2 border-t border-line-subtle pt-3">
                   {inspectedEntry.endedAt !== null && inspectedEntry.syncStatus !== "synced" && (
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
                         onClick={() => void handleSaveInspectedEntry("focus")}
                         title="TickTick Focus(타이밍) 기록으로 등록"
-                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-amber-500/15 px-2.5 text-xs font-medium text-amber-300 ring-1 ring-inset ring-amber-500/30 transition-colors hover:bg-amber-500/25"
+                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-amber-500/15 px-2.5 text-xs font-medium text-amber-800 ring-1 ring-inset ring-amber-500/30 transition-colors hover:bg-amber-500/25 dark:text-amber-300"
                       >
                         <Flame className="h-3.5 w-3.5" />
                         Focus
@@ -1551,7 +1577,7 @@ export function TimelineView({
                       <button
                         type="button"
                         onClick={() => void handleSaveInspectedEntry(preferredTaskSyncMode)}
-                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 text-xs font-medium text-emerald-300 ring-1 ring-inset ring-emerald-500/25 transition-colors hover:bg-emerald-500/25"
+                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-500/25 transition-colors hover:bg-emerald-500/25 dark:text-emerald-300"
                       >
                         <CloudUpload className="h-3.5 w-3.5" />
                         태스크
@@ -1566,7 +1592,7 @@ export function TimelineView({
                         setInspectedEntryId(null);
                       }}
                       title="삭제"
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-rose-500/15 hover:text-rose-400"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -1586,23 +1612,23 @@ export function TimelineView({
             /* Default Visual Day Overview (data & proportions instead of tutorial prose) */
             <div className="space-y-4">
               {/* Active vs Tracked Ratio Card */}
-              <div className="space-y-4 rounded-xl border border-white/[0.07] bg-white/[0.02] p-4">
+              <div className="space-y-4 rounded-xl border border-line-subtle bg-surface p-4">
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-500">
-                      <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-fg-muted">
+                      <span className="h-1.5 w-1.5 rounded-full bg-sky-500 dark:bg-sky-400" />
                       <span>활동</span>
                     </div>
-                    <div className="mt-1 font-mono text-lg font-semibold tracking-tight tabular-nums text-zinc-100">
+                    <div className="mt-1 font-mono text-lg font-semibold tracking-tight tabular-nums text-fg">
                       {formatDurationHms(summary.activeMs)}
                     </div>
                   </div>
                   <div>
-                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-500">
-                      <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" />
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-fg-muted">
+                      <span className="h-1.5 w-1.5 rounded-full bg-indigo-500 dark:bg-indigo-400" />
                       <span>기록</span>
                     </div>
-                    <div className="mt-1 font-mono text-lg font-semibold tracking-tight tabular-nums text-indigo-300">
+                    <div className="mt-1 font-mono text-lg font-semibold tracking-tight tabular-nums text-indigo-600 dark:text-indigo-300">
                       {formatDurationHms(summary.trackedMs)}
                     </div>
                   </div>
@@ -1610,20 +1636,20 @@ export function TimelineView({
 
                 {/* Visual Coverage Meter */}
                 <div className="space-y-1.5">
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-control">
                     <div
                       className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-sky-400 transition-all duration-300"
                       style={{ width: `${summary.trackedRatio}%` }}
                     />
                   </div>
-                  <div className="flex items-center justify-between font-mono text-[10px] tabular-nums text-zinc-500">
+                  <div className="flex items-center justify-between font-mono text-[10px] tabular-nums text-fg-faint">
                     <span>
                       {summary.idleMs > 0 ? `유휴 ${formatDurationShort(summary.idleMs)}` : ""}
                       {minDurationMs > 0
                         ? `${summary.idleMs > 0 ? " · " : ""}≥${Math.round(minDurationMs / 1000)}s`
                         : ""}
                     </span>
-                    <span className="text-zinc-400">{summary.trackedRatio}%</span>
+                    <span className="text-fg-muted">{summary.trackedRatio}%</span>
                   </div>
                 </div>
 
@@ -1631,10 +1657,10 @@ export function TimelineView({
                 {isToday &&
                   status?.activeWindow &&
                   !matchesAnyProcess(excludedProcesses, status.activeWindow.processName) && (
-                    <div className="flex items-center gap-2 border-t border-white/[0.06] pt-3">
-                      <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400" />
+                    <div className="flex items-center gap-2 border-t border-line-subtle pt-3">
+                      <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-500 dark:bg-emerald-400" />
                       <AppBadgeIcon processName={status.activeWindow.processName} size="xs" />
-                      <span className="truncate font-mono text-[11px] text-zinc-300">
+                      <span className="truncate font-mono text-[11px] text-fg-secondary">
                         {cleanProcessLabel(status.activeWindow.processName)}
                       </span>
                     </div>
@@ -1642,13 +1668,13 @@ export function TimelineView({
               </div>
 
               {/* Top Apps Proportional Visual Bars */}
-              <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-4">
-                <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+              <div className="rounded-xl border border-line-subtle bg-surface p-4">
+                <div className="text-[11px] font-medium uppercase tracking-wider text-fg-muted">
                   앱 분포
                 </div>
 
                 {summary.topApps.length === 0 ? (
-                  <div className="py-8 text-center text-xs text-zinc-600">활동 없음</div>
+                  <div className="py-8 text-center text-xs text-fg-faint">활동 없음</div>
                 ) : (
                   <div className="mt-3 space-y-3">
                     {summary.topApps.map((app) => {
@@ -1658,7 +1684,7 @@ export function TimelineView({
                       return (
                         <div key={app.processName} className="group space-y-1">
                           <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="flex min-w-0 items-center gap-2 text-zinc-200">
+                            <span className="flex min-w-0 items-center gap-2 text-fg">
                               <AppBadgeIcon processName={app.processName} size="xs" />
                               <span className="truncate font-medium" title={app.processName}>
                                 {label}
@@ -1670,16 +1696,16 @@ export function TimelineView({
                                 onClick={() => void onExcludeProcess(app.processName)}
                                 title={`${label} 수집 제외 (타임라인에서 숨김)`}
                                 aria-label={`${label} 수집 제외`}
-                                className="rounded p-0.5 text-zinc-500 opacity-0 transition-all hover:bg-rose-500/15 hover:text-rose-300 focus-visible:opacity-100 group-hover:opacity-100"
+                                className="rounded p-0.5 text-fg-muted opacity-0 transition-all hover:bg-rose-500/15 hover:text-rose-600 focus-visible:opacity-100 group-hover:opacity-100 dark:hover:text-rose-300"
                               >
                                 <EyeOff className="h-3 w-3" />
                               </button>
-                              <span className="font-mono text-[11px] tabular-nums text-zinc-400">
+                              <span className="font-mono text-[11px] tabular-nums text-fg-muted">
                                 {formatDurationShort(app.durationMs)}
                               </span>
                             </div>
                           </div>
-                          <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.05]">
+                          <div className="h-1 w-full overflow-hidden rounded-full bg-control">
                             <div
                               className="h-full rounded-full opacity-85 transition-all duration-300"
                               style={{ width: `${pct}%`, backgroundColor: style.hex }}

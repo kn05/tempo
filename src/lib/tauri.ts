@@ -40,6 +40,7 @@ export const EVENT_TIMER_CHANGED = "tempo://timer-changed";
 export const EVENT_ENTRIES_CHANGED = "tempo://entries-changed";
 export const EVENT_FOCUS_QUICK_ENTRY = "tempo://focus-quick-entry";
 export const EVENT_TICKTICK_CHANGED = "tempo://ticktick-changed";
+export const EVENT_SETTINGS_CHANGED = "tempo://settings-changed";
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -495,6 +496,7 @@ function buildInitialPreviewState(): PreviewState {
     ticktickTimeZone: null,
     ticktickOauthClientId: null,
     ticktickOauthRedirectPort: 18492,
+    theme: "dark",
   };
 
   const ticktickAuth: PreviewTickTickAuth = {
@@ -516,6 +518,7 @@ const previewListeners = {
   entriesChanged: new Set<() => void>(),
   focusQuickEntry: new Set<() => void>(),
   ticktickChanged: new Set<() => void>(),
+  settingsChanged: new Set<(settings: AppSettings) => void>(),
 };
 
 let previewChannel: BroadcastChannel | null = null;
@@ -525,7 +528,9 @@ function ensurePreviewChannel() {
   if (typeof window === "undefined" || isTauriRuntime() || previewChannel) return;
   if ("BroadcastChannel" in window) {
     previewChannel = new BroadcastChannel(PREVIEW_CHANNEL_NAME);
-    previewChannel.onmessage = (event: MessageEvent<{ type: string; running?: TimeEntry | null }>) => {
+    previewChannel.onmessage = (
+      event: MessageEvent<{ type: string; running?: TimeEntry | null; settings?: AppSettings }>,
+    ) => {
       // Reload shared state from localStorage when another preview tab mutates it.
       previewState = loadPreviewStateFromStorage();
       if (event.data?.type === "timer-changed") {
@@ -539,6 +544,9 @@ function ensurePreviewChannel() {
       }
       if (event.data?.type === "ticktick-changed") {
         previewListeners.ticktickChanged.forEach((cb) => cb());
+      }
+      if (event.data?.type === "settings-changed" && event.data.settings) {
+        previewListeners.settingsChanged.forEach((cb) => cb(event.data.settings!));
       }
     };
   }
@@ -601,6 +609,11 @@ function notifyPreviewEntriesChanged() {
 function notifyPreviewTickTickChanged() {
   previewListeners.ticktickChanged.forEach((cb) => cb());
   previewChannel?.postMessage({ type: "ticktick-changed" });
+}
+
+function notifyPreviewSettingsChanged(settings: AppSettings) {
+  previewListeners.settingsChanged.forEach((cb) => cb(settings));
+  previewChannel?.postMessage({ type: "settings-changed", settings });
 }
 
 function buildPreviewQueueSummary(entries: TimeEntry[]): TickTickSyncQueueSummary {
@@ -1127,6 +1140,7 @@ export async function updateSettings(settings: AppSettings): Promise<AppSettings
     shortcutQuickEntry: settings.shortcutQuickEntry?.trim() || null,
   };
   savePreviewState({ ...state, settings: clean });
+  notifyPreviewSettingsChanged(clean);
   return { ...clean };
 }
 
@@ -1677,5 +1691,20 @@ export async function onTickTickChanged(handler: () => void): Promise<() => void
   }
   return listen<void>(EVENT_TICKTICK_CHANGED, () => {
     handler();
+  });
+}
+
+export async function onSettingsChanged(
+  handler: (settings: AppSettings) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    ensurePreviewChannel();
+    previewListeners.settingsChanged.add(handler);
+    return () => {
+      previewListeners.settingsChanged.delete(handler);
+    };
+  }
+  return listen<AppSettings>(EVENT_SETTINGS_CHANGED, (event) => {
+    handler(event.payload);
   });
 }

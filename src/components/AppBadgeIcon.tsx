@@ -161,8 +161,8 @@ export function AppBadgeIcon({
     return (
       <span
         title={title ?? "유휴 (Idle)"}
-        className={`inline-flex shrink-0 items-center justify-center rounded-full bg-amber-500/25 text-amber-300 ${dims.box} ${
-          ring ? "ring-1 ring-zinc-900" : ""
+        className={`inline-flex shrink-0 items-center justify-center rounded-full bg-amber-500/20 text-amber-700 dark:bg-amber-500/25 dark:text-amber-300 ${dims.box} ${
+          ring ? "ring-1 ring-timeline" : ""
         }`}
       >
         <Coffee className={dims.icon} />
@@ -178,10 +178,10 @@ export function AppBadgeIcon({
       title={title ?? cleanProcessLabel(processName)}
       style={{
         backgroundColor: style.hex,
-        color: "#09090b",
+        color: "#ffffff",
       }}
       className={`inline-flex shrink-0 items-center justify-center rounded-full font-bold shadow-xs ${dims.box} ${
-        ring ? "ring-[1.5px] ring-zinc-900" : ""
+        ring ? "ring-[1.5px] ring-timeline" : ""
       }`}
     >
       {Icon ? (
@@ -220,7 +220,7 @@ export function AppIconStack({ apps, maxIcons = 4, size = "sm" }: AppIconStackPr
       ))}
       {overflow > 0 && (
         <span
-          className={`inline-flex shrink-0 items-center justify-center rounded-full bg-zinc-700 font-mono font-semibold text-zinc-100 ring-[1.5px] ring-zinc-900 ${dims.box} ${dims.text}`}
+          className={`inline-flex shrink-0 items-center justify-center rounded-full bg-active font-mono font-semibold text-fg ring-[1.5px] ring-timeline ${dims.box} ${dims.text}`}
         >
           +{overflow}
         </span>

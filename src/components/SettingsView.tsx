@@ -5,12 +5,16 @@ import {
   Check,
   Cloud,
   Keyboard,
+  Moon,
+  Palette,
   Shield,
+  Sun,
   X,
 } from "lucide-react";
 import { useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type {
   AppSettings,
+  AppTheme,
   DiscoverableApp,
   ShortcutStatus,
   SyncMode,
@@ -37,11 +41,13 @@ export interface SettingsDraft {
   ticktickTimeZone: string;
   ticktickOauthClientId: string;
   ticktickOauthRedirectPort: number;
+  theme: AppTheme;
 }
 
 interface SettingsViewProps {
   draft: SettingsDraft;
   savedSettings: AppSettings;
+  theme: AppTheme;
   projects: TickTickProject[];
   shortcutStatus: ShortcutStatus | null;
   ticktickStatus: TickTickConnectionStatus | null;
@@ -49,6 +55,7 @@ interface SettingsViewProps {
   loadingDiscoverableApps: boolean;
   runtimeLabel: string;
   savedIndicator: boolean;
+  onChangeTheme: (next: AppTheme) => void;
   onChangeDraft: (next: SettingsDraft) => void;
   onSubmit: (event: FormEvent) => Promise<void>;
   onResetDraft: () => void;
@@ -96,10 +103,10 @@ function ToggleSwitch({
       onClick={() => onChange(!checked)}
       className="flex w-full items-center justify-between gap-4 py-1 text-left"
     >
-      <span className="text-[13px] text-zinc-200">{label}</span>
+      <span className="text-[13px] text-fg">{label}</span>
       <span
         className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-          checked ? "bg-indigo-500" : "bg-white/[0.12]"
+          checked ? "bg-indigo-500" : "bg-active"
         }`}
       >
         <span
@@ -137,12 +144,12 @@ function ShortcutRecorder({
   return (
     <div className="flex items-center justify-between gap-4 py-2">
       <div className="flex items-center gap-2">
-        <span className="text-[13px] text-zinc-200">{label}</span>
+        <span className="text-[13px] text-fg">{label}</span>
         {registered !== null && value.trim() && (
           <span
             title={registered ? "등록됨" : "미등록"}
             className={`h-1.5 w-1.5 rounded-full ${
-              registered ? "bg-emerald-400" : "bg-amber-400"
+              registered ? "bg-emerald-500 dark:bg-emerald-400" : "bg-amber-500 dark:bg-amber-400"
             }`}
           />
         )}
@@ -152,8 +159,8 @@ function ShortcutRecorder({
         <div
           className={`relative flex h-8 min-w-[164px] items-center justify-end rounded-lg border px-2.5 transition-all ${
             recording
-              ? "border-indigo-400 bg-indigo-500/10 ring-2 ring-indigo-500/30"
-              : "border-white/[0.08] bg-black/30 hover:border-white/[0.16]"
+              ? "border-indigo-500 bg-indigo-500/10 ring-2 ring-indigo-500/25 dark:border-indigo-400"
+              : "border-line bg-input hover:border-line-strong"
           }`}
         >
           <input
@@ -186,8 +193,8 @@ function ShortcutRecorder({
           />
 
           {recording ? (
-            <span className="flex items-center gap-1.5 text-[11px] font-medium text-indigo-300">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-400" />
+            <span className="flex items-center gap-1.5 text-[11px] font-medium text-indigo-600 dark:text-indigo-300">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-500 dark:bg-indigo-400" />
               <span>키 입력...</span>
             </span>
           ) : keys.length > 0 ? (
@@ -195,14 +202,14 @@ function ShortcutRecorder({
               {keys.map((k, i) => (
                 <kbd
                   key={`${k}-${i}`}
-                  className="rounded border border-white/[0.12] bg-white/[0.07] px-1.5 py-0.5 font-mono text-[10.5px] font-medium leading-none text-zinc-200 shadow-xs"
+                  className="rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[10.5px] font-medium leading-none text-fg shadow-xs"
                 >
                   {k}
                 </kbd>
               ))}
             </span>
           ) : (
-            <span className="pointer-events-none text-[11px] text-zinc-600">없음</span>
+            <span className="pointer-events-none text-[11px] text-fg-faint">없음</span>
           )}
         </div>
 
@@ -211,7 +218,7 @@ function ShortcutRecorder({
             type="button"
             onClick={() => onChange("")}
             title="비활성화"
-            className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-control hover:text-fg"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -238,7 +245,7 @@ function UnitNumberField({
 }) {
   return (
     <label className="block space-y-1.5">
-      <span className="text-[11px] font-medium text-zinc-400">{label}</span>
+      <span className="text-[11px] font-medium text-fg-muted">{label}</span>
       <div className="relative flex items-center">
         <input
           type="number"
@@ -246,9 +253,9 @@ function UnitNumberField({
           max={max}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className="h-9 w-full rounded-lg border border-white/[0.08] bg-black/30 pl-3 pr-10 font-mono text-xs tabular-nums text-zinc-100 focus:border-indigo-500/70 focus:outline-none"
+          className="h-9 w-full rounded-lg border border-line bg-input pl-3 pr-10 font-mono text-xs tabular-nums text-fg focus:border-indigo-500/70 focus:outline-none"
         />
-        <span className="pointer-events-none absolute right-3 font-mono text-[10.5px] text-zinc-500">
+        <span className="pointer-events-none absolute right-3 font-mono text-[10.5px] text-fg-faint">
           {unit}
         </span>
       </div>
@@ -259,6 +266,7 @@ function UnitNumberField({
 export function SettingsView({
   draft,
   savedSettings,
+  theme,
   projects,
   shortcutStatus,
   ticktickStatus,
@@ -266,6 +274,7 @@ export function SettingsView({
   loadingDiscoverableApps,
   runtimeLabel,
   savedIndicator,
+  onChangeTheme,
   onChangeDraft,
   onSubmit,
   onResetDraft,
@@ -296,14 +305,59 @@ export function SettingsView({
   return (
     <section className="mx-auto max-w-2xl pb-10">
       <form onSubmit={(e) => void onSubmit(e)} className="space-y-6">
+        {/* Section 0: Appearance */}
+        <div className="space-y-2">
+          <div className="flex items-center gap-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
+            <Palette className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-400" />
+            <span>화면</span>
+          </div>
+
+          <div className="rounded-xl border border-line-subtle bg-surface px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-[13px] text-fg">테마</div>
+                <div className="mt-0.5 text-[11px] text-fg-muted">
+                  메인 창과 미니 타이머에 즉시 적용됩니다.
+                </div>
+              </div>
+              <div className="inline-flex h-8 items-center rounded-lg border border-line bg-input p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => onChangeTheme("dark")}
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-md px-3 font-medium transition-colors ${
+                    theme === "dark"
+                      ? "bg-surface text-fg shadow-xs"
+                      : "text-fg-muted hover:text-fg"
+                  }`}
+                >
+                  <Moon className="h-3.5 w-3.5 text-indigo-400" />
+                  <span>다크</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeTheme("light")}
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-md px-3 font-medium transition-colors ${
+                    theme === "light"
+                      ? "bg-surface text-fg shadow-xs"
+                      : "text-fg-muted hover:text-fg"
+                  }`}
+                >
+                  <Sun className="h-3.5 w-3.5 text-amber-500" />
+                  <span>라이트</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
         {/* Section 1: Shortcuts & Mini Timer */}
         <div className="space-y-2">
-          <div className="flex items-center gap-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-            <Keyboard className="h-3.5 w-3.5 text-indigo-400" />
+          <div className="flex items-center gap-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
+            <Keyboard className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-400" />
             <span>단축키 &amp; 미니 타이머</span>
           </div>
 
-          <div className="divide-y divide-white/[0.05] rounded-xl border border-white/[0.07] bg-white/[0.02] px-4 py-1.5">
+          <div className="divide-y divide-line-subtle rounded-xl border border-line-subtle bg-surface px-4 py-1.5">
             <ShortcutRecorder
               label="타이머 시작 / 정지"
               value={draft.shortcutToggleTimer}
@@ -334,10 +388,10 @@ export function SettingsView({
           </div>
 
           {shortcutStatus && shortcutStatus.warnings.length > 0 && (
-            <div className="space-y-1 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+            <div className="space-y-1 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200">
               {shortcutStatus.warnings.map((w, idx) => (
                 <div key={idx} className="flex items-start gap-2">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
                   <span>{w}</span>
                 </div>
               ))}
@@ -347,12 +401,12 @@ export function SettingsView({
 
         {/* Section 2: Activity Tracking */}
         <div className="space-y-2">
-          <div className="flex items-center gap-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-            <Activity className="h-3.5 w-3.5 text-sky-400" />
+          <div className="flex items-center gap-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
+            <Activity className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" />
             <span>활동 추적</span>
           </div>
 
-          <div className="space-y-4 rounded-xl border border-white/[0.07] bg-white/[0.02] p-4">
+          <div className="space-y-4 rounded-xl border border-line-subtle bg-surface p-4">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <UnitNumberField
                 label="폴링 주기"
@@ -388,7 +442,7 @@ export function SettingsView({
               />
             </div>
 
-            <div className="border-t border-white/[0.05] pt-3">
+            <div className="border-t border-line-subtle pt-3">
               <ToggleSwitch
                 label="앱 종료 시 실행 중인 타이머 정지"
                 checked={draft.stopTimerOnQuit}
@@ -400,12 +454,12 @@ export function SettingsView({
 
         {/* Section 3: Privacy Filters */}
         <div className="space-y-2">
-          <div className="flex items-center gap-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-            <Shield className="h-3.5 w-3.5 text-amber-400" />
+          <div className="flex items-center gap-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
+            <Shield className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
             <span>개인정보</span>
           </div>
 
-          <div className="space-y-4 rounded-xl border border-white/[0.07] bg-white/[0.02] p-4">
+          <div className="space-y-4 rounded-xl border border-line-subtle bg-surface p-4">
             <ProcessAppPicker
               label="제목 마스킹 앱"
               description="창 제목을 [Redacted]로 가립니다. 기존 타임라인 기록에도 즉시 적용됩니다."
@@ -419,8 +473,8 @@ export function SettingsView({
             />
 
             <label className="block space-y-1.5">
-              <span className="text-[11px] font-medium text-zinc-400">제목 마스킹 키워드</span>
-              <p className="text-[11px] leading-relaxed text-zinc-500">
+              <span className="text-[11px] font-medium text-fg-muted">제목 마스킹 키워드</span>
+              <p className="text-[11px] leading-relaxed text-fg-muted">
                 창 제목에 해당 문구가 포함되면 [Redacted]로 가립니다. 기존 타임라인 기록에도 즉시 적용됩니다.
               </p>
               <input
@@ -428,7 +482,7 @@ export function SettingsView({
                 value={draft.redactedTitleKeywords}
                 onChange={(e) => onChangeDraft({ ...draft, redactedTitleKeywords: e.target.value })}
                 placeholder="Incognito, InPrivate, 시크릿, X에서, / X"
-                className="h-9 w-full rounded-lg border border-white/[0.08] bg-black/30 px-3 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500/70 focus:outline-none"
+                className="h-9 w-full rounded-lg border border-line bg-input px-3 font-mono text-xs text-fg placeholder:text-fg-faint focus:border-indigo-500/70 focus:outline-none"
               />
             </label>
 
@@ -449,18 +503,18 @@ export function SettingsView({
         {/* Section 4: TickTick Sync */}
         <div className="space-y-2">
           <div className="flex items-center justify-between px-1">
-            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-              <Cloud className="h-3.5 w-3.5 text-emerald-400" />
+            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
+              <Cloud className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
               <span>TickTick</span>
             </div>
             <button
               type="button"
               onClick={onOpenTickTick}
-              className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400 transition-colors hover:text-indigo-300"
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-fg-muted transition-colors hover:text-indigo-600 dark:hover:text-indigo-300"
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  ticktickStatus?.connected ? "bg-emerald-400" : "bg-zinc-600"
+                  ticktickStatus?.connected ? "bg-emerald-500 dark:bg-emerald-400" : "bg-fg-faint/60"
                 }`}
               />
               <span>{ticktickStatus?.connected ? "계정 관리" : "연결"}</span>
@@ -468,18 +522,18 @@ export function SettingsView({
             </button>
           </div>
 
-          <div className="space-y-4 rounded-xl border border-white/[0.07] bg-white/[0.02] p-4">
+          <div className="space-y-4 rounded-xl border border-line-subtle bg-surface p-4">
             {/* Segmented Sync Mode Selector */}
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="text-[13px] text-zinc-200">동기화 방식</span>
-              <div className="inline-flex h-8 items-center rounded-lg border border-white/[0.08] bg-black/30 p-0.5 text-xs">
+              <span className="text-[13px] text-fg">동기화 방식</span>
+              <div className="inline-flex h-8 items-center rounded-lg border border-line bg-input p-0.5 text-xs">
                 <button
                   type="button"
                   onClick={() => onChangeDraft({ ...draft, syncMode: "subtask" })}
                   className={`h-7 rounded-md px-3 font-medium transition-colors ${
                     draft.syncMode === "subtask"
-                      ? "bg-white/[0.1] text-zinc-100"
-                      : "text-zinc-500 hover:text-zinc-300"
+                      ? "bg-surface text-fg shadow-xs"
+                      : "text-fg-muted hover:text-fg"
                   }`}
                 >
                   하위 작업
@@ -489,8 +543,8 @@ export function SettingsView({
                   onClick={() => onChangeDraft({ ...draft, syncMode: "fallback_list" })}
                   className={`h-7 rounded-md px-3 font-medium transition-colors ${
                     draft.syncMode === "fallback_list"
-                      ? "bg-white/[0.1] text-zinc-100"
-                      : "text-zinc-500 hover:text-zinc-300"
+                      ? "bg-surface text-fg shadow-xs"
+                      : "text-fg-muted hover:text-fg"
                   }`}
                 >
                   전용 리스트
@@ -500,8 +554,8 @@ export function SettingsView({
                   onClick={() => onChangeDraft({ ...draft, syncMode: "focus" })}
                   className={`h-7 rounded-md px-3 font-medium transition-colors ${
                     draft.syncMode === "focus"
-                      ? "bg-amber-500/20 text-amber-200"
-                      : "text-zinc-500 hover:text-zinc-300"
+                      ? "bg-amber-500/20 text-amber-800 dark:text-amber-200"
+                      : "text-fg-muted hover:text-fg"
                   }`}
                 >
                   포커스
@@ -511,11 +565,11 @@ export function SettingsView({
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block space-y-1.5">
-                <span className="text-[11px] font-medium text-zinc-400">Fallback 리스트</span>
+                <span className="text-[11px] font-medium text-fg-muted">Fallback 리스트</span>
                 <select
                   value={draft.fallbackProjectId}
                   onChange={(e) => onChangeDraft({ ...draft, fallbackProjectId: e.target.value })}
-                  className="h-9 w-full rounded-lg border border-white/[0.08] bg-black/30 px-3 text-xs text-zinc-100 focus:border-indigo-500/70 focus:outline-none"
+                  className="h-9 w-full rounded-lg border border-line bg-input px-3 text-xs text-fg focus:border-indigo-500/70 focus:outline-none"
                 >
                   <option value="">자동</option>
                   {projects.map((p) => (
@@ -531,18 +585,18 @@ export function SettingsView({
               </label>
 
               <label className="block space-y-1.5">
-                <span className="text-[11px] font-medium text-zinc-400">타임존</span>
+                <span className="text-[11px] font-medium text-fg-muted">타임존</span>
                 <input
                   type="text"
                   value={draft.ticktickTimeZone}
                   onChange={(e) => onChangeDraft({ ...draft, ticktickTimeZone: e.target.value })}
                   placeholder={ticktickStatus?.detectedTimeZone ?? "UTC"}
-                  className="h-9 w-full rounded-lg border border-white/[0.08] bg-black/30 px-3 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500/70 focus:outline-none"
+                  className="h-9 w-full rounded-lg border border-line bg-input px-3 font-mono text-xs text-fg placeholder:text-fg-faint focus:border-indigo-500/70 focus:outline-none"
                 />
               </label>
             </div>
 
-            <div className="border-t border-white/[0.05] pt-3">
+            <div className="border-t border-line-subtle pt-3">
               <ToggleSwitch
                 label="타이머 종료 시 자동 동기화"
                 checked={draft.autoSyncOnStop}
@@ -554,11 +608,11 @@ export function SettingsView({
 
         {/* Sticky Footer Bar */}
         <div className="flex items-center justify-between pt-2">
-          <span className="font-mono text-[11px] text-zinc-600">{runtimeLabel}</span>
+          <span className="font-mono text-[11px] text-fg-faint">{runtimeLabel}</span>
 
           <div className="flex items-center gap-2">
             {savedIndicator && !isDirty && (
-              <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-400">
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
                 <Check className="h-3.5 w-3.5" />
                 <span>저장됨</span>
               </span>
@@ -567,7 +621,7 @@ export function SettingsView({
               <button
                 type="button"
                 onClick={onResetDraft}
-                className="h-9 rounded-lg px-3 text-xs font-medium text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
+                className="h-9 rounded-lg px-3 text-xs font-medium text-fg-muted transition-colors hover:bg-control hover:text-fg"
               >
                 되돌리기
               </button>
@@ -577,7 +631,7 @@ export function SettingsView({
               className={`h-9 rounded-lg px-4 text-xs font-semibold transition-all ${
                 isDirty
                   ? "bg-indigo-500 text-white shadow-lg shadow-indigo-500/20 hover:bg-indigo-400"
-                  : "bg-white/[0.08] text-zinc-300 hover:bg-white/[0.14]"
+                  : "bg-control text-fg-secondary hover:bg-control-hover"
               }`}
             >
               저장
