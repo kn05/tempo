@@ -143,6 +143,8 @@ export default function App() {
   const [idlePrompt, setIdlePrompt] = useState<IdleReturnPrompt | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
 
+  const activeTabRef = useRef<NavTab>("timer");
+  activeTabRef.current = activeTab;
   const timerInputRef = useRef<HTMLInputElement>(null);
   const toastTimerRef = useRef<number | null>(null);
   const silentPullInFlightRef = useRef(false);
@@ -239,8 +241,23 @@ export default function App() {
     setShortcutStatus(loadedShortcutStatus);
     hydrateSettingsDraft(loadedSettings);
 
-    await refreshTimelineForDate(timelineDate, loadedSettings.timelineMinDurationMs);
+    if (activeTabRef.current === "timeline") {
+      await refreshTimelineForDate(timelineDate, loadedSettings.timelineMinDurationMs);
+    }
   }, [hydrateSettingsDraft, refreshTimelineForDate, timelineDate]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("focus") === "quick-entry") {
+      const rafId = window.requestAnimationFrame(() => {
+        timerInputRef.current?.focus();
+        timerInputRef.current?.select();
+      });
+      window.history.replaceState(null, "", window.location.pathname);
+      return () => window.cancelAnimationFrame(rafId);
+    }
+  }, []);
 
   useEffect(() => {
     applyThemeToDocument(theme);
@@ -262,8 +279,13 @@ export default function App() {
 
   useEffect(() => {
     if (!settings) return;
-    void refreshTimelineForDate(timelineDate, settings.timelineMinDurationMs);
-  }, [timelineDate, settings, refreshTimelineForDate]);
+    if (activeTab === "timeline") {
+      void refreshTimelineForDate(timelineDate, settings.timelineMinDurationMs);
+    } else {
+      setTimelineLogs([]);
+      setTimelineEntries([]);
+    }
+  }, [activeTab, timelineDate, settings, refreshTimelineForDate]);
 
   const syncTickTickTasksSilently = useCallback(
     async (options?: { minAgeMs?: number; force?: boolean }) => {

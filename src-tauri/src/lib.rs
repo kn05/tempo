@@ -1,14 +1,13 @@
 mod shortcuts;
 mod tray;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
 use tauri::window::Color;
 use tauri::{
     AppHandle, Emitter, Manager, RunEvent, State, Theme, WebviewUrl, WebviewWindowBuilder,
-    WindowEvent,
 };
 use tauri_plugin_opener::OpenerExt;
 use tempo_core::{
@@ -33,6 +32,7 @@ pub const EVENT_FOCUS_QUICK_ENTRY: &str = "tempo://focus-quick-entry";
 pub const EVENT_TICKTICK_CHANGED: &str = "tempo://ticktick-changed";
 pub const EVENT_SETTINGS_CHANGED: &str = "tempo://settings-changed";
 
+pub const MAIN_WINDOW_LABEL: &str = "main";
 pub const MINI_WINDOW_LABEL: &str = "mini";
 
 /// Must stay identical to `app.windows[0].additionalBrowserArgs` in `tauri.conf.json`
@@ -58,7 +58,7 @@ fn tauri_theme_for_app_theme(theme: AppTheme) -> Theme {
 fn apply_window_theme(app: &AppHandle, theme: AppTheme) {
     let bg = window_bg_for_theme(theme);
     let native_theme = Some(tauri_theme_for_app_theme(theme));
-    for label in ["main", MINI_WINDOW_LABEL] {
+    for label in [MAIN_WINDOW_LABEL, MINI_WINDOW_LABEL] {
         if let Some(win) = app.get_webview_window(label) {
             let _ = win.set_background_color(Some(bg));
             let _ = win.set_theme(native_theme);
@@ -71,6 +71,7 @@ pub(crate) struct AppState {
     pub collector: CollectorHandle,
     pub ticktick: Arc<TickTickService>,
     pub sync_worker: SyncWorkerHandle,
+    main_window_lock: Mutex<()>,
     tracker: Box<dyn ActivityTracker>,
     idle_detector: Box<dyn IdleDetector>,
 }
@@ -90,6 +91,58 @@ fn sync_tray_from_db(app: &AppHandle, state: &AppState) {
         let running = state.db.get_running_timer().ok().flatten();
         tray_ctrl.sync(app, running.as_ref(), current_timestamp_ms());
     }
+}
+
+pub(crate) fn open_main_window(
+    app: &AppHandle,
+    focus_quick_entry: bool,
+) -> Result<(), String> {
+    let state = app.try_state::<AppState>();
+    let _guard = state.as_ref().map(|s| match s.main_window_lock.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    });
+
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        if focus_quick_entry {
+            let _ = app.emit(EVENT_FOCUS_QUICK_ENTRY, ());
+        }
+        return Ok(());
+    }
+
+    let theme = state
+        .as_ref()
+        .and_then(|s| s.db.get_settings().ok())
+        .map(|s| s.theme)
+        .unwrap_or(AppTheme::Dark);
+
+    let entry_url = if focus_quick_entry {
+        "index.html?focus=quick-entry"
+    } else {
+        "index.html"
+    };
+
+    let window = WebviewWindowBuilder::new(
+        app,
+        MAIN_WINDOW_LABEL,
+        WebviewUrl::App(entry_url.into()),
+    )
+    .title("tempo")
+    .inner_size(1120.0, 740.0)
+    .min_inner_size(820.0, 540.0)
+    .resizable(true)
+    .background_color(window_bg_for_theme(theme))
+    .theme(Some(tauri_theme_for_app_theme(theme)))
+    .additional_browser_args(WINDOWS_WEBVIEW_ARGS)
+    .build()
+    .map_err(|e| e.to_string())?;
+
+    let _ = window.show();
+    let _ = window.set_focus();
+    Ok(())
 }
 
 pub(crate) fn open_mini_timer_window(app: &AppHandle) -> Result<(), String> {
@@ -516,8 +569,8 @@ async fn set_mini_timer_always_on_top(
 }
 
 #[tauri::command]
-fn focus_main_window_cmd(app: AppHandle) {
-    focus_main_window(&app);
+async fn focus_main_window_cmd(app: AppHandle) -> Result<(), String> {
+    open_main_window(&app, false)
 }
 
 // =============================================================================
@@ -742,6 +795,7 @@ pub fn run() {
                 collector,
                 ticktick,
                 sync_worker,
+                main_window_lock: Mutex::new(()),
                 tracker: create_platform_tracker(),
                 idle_detector: create_platform_idle_detector(),
             });
@@ -756,15 +810,6 @@ pub fn run() {
             });
 
             Ok(())
-        })
-        .on_window_event(|window, event| {
-            // Keep background collector alive in the system tray when the main window is closed.
-            if window.label() == "main" {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    let _ = window.hide();
-                    api.prevent_close();
-                }
-            }
         })
         .invoke_handler(tauri::generate_handler![
             get_platform_status,
@@ -810,8 +855,16 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tempo");
 
-    app.run(|app_handle, event| {
-        if let RunEvent::Exit = event {
+    app.run(|app_handle, event| match event {
+        RunEvent::ExitRequested { code, api, .. } => {
+            // Allow closing all WebView2 windows to free memory while keeping the Rust
+            // collector, tray icon, global shortcuts, and sync worker alive in the tray.
+            // Programmatic exit via tray "Quit" (`app.exit(0)`) passes `code = Some(0)`.
+            if code.is_none() {
+                api.prevent_exit();
+            }
+        }
+        RunEvent::Exit => {
             if let Some(state) = app_handle.try_state::<AppState>() {
                 state.ticktick.cancel_oauth_login();
                 state.sync_worker.shutdown();
@@ -823,5 +876,6 @@ pub fn run() {
                 }
             }
         }
+        _ => {}
     });
 }

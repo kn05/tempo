@@ -7,8 +7,8 @@ use tauri::{App, AppHandle, Emitter, Manager, Wry};
 use tempo_core::{current_timestamp_ms, format_tray_tooltip, StartTimerInput, TimeEntry};
 
 use crate::{
-    shutdown_app, toggle_mini_timer_window, AppState, EVENT_ENTRIES_CHANGED,
-    EVENT_FOCUS_QUICK_ENTRY, EVENT_TICKTICK_CHANGED, EVENT_TIMER_CHANGED,
+    open_main_window, shutdown_app, toggle_mini_timer_window, AppState, EVENT_ENTRIES_CHANGED,
+    EVENT_FOCUS_QUICK_ENTRY, EVENT_TICKTICK_CHANGED, EVENT_TIMER_CHANGED, MAIN_WINDOW_LABEL,
 };
 
 pub const TRAY_ID: &str = "tempo-tray";
@@ -112,16 +112,30 @@ impl TrayController {
 }
 
 pub fn focus_main_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        return;
     }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = open_main_window(&handle, false);
+    });
 }
 
 pub fn focus_quick_entry(app: &AppHandle) {
-    focus_main_window(app);
-    let _ = app.emit(EVENT_FOCUS_QUICK_ENTRY, ());
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        let _ = app.emit(EVENT_FOCUS_QUICK_ENTRY, ());
+        return;
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = open_main_window(&handle, true);
+    });
 }
 
 pub fn toggle_running_timer(app: &AppHandle) {
