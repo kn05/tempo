@@ -138,6 +138,8 @@ pub struct TickTickTaskDto {
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub status: i64,
     #[serde(default)]
+    pub completed_time: Option<String>,
+    #[serde(default)]
     pub start_date: Option<String>,
     #[serde(default)]
     pub due_date: Option<String>,
@@ -145,6 +147,28 @@ pub struct TickTickTaskDto {
     pub time_zone: Option<String>,
     #[serde(default)]
     pub is_all_day: Option<bool>,
+}
+
+impl TickTickTaskDto {
+    /// Returns the effective TickTick task status (`0` = open, `2` = completed, `-1` = abandoned).
+    /// Treats tasks with a non-empty `completedTime` as completed even if `status` was omitted.
+    pub fn effective_status(&self) -> i64 {
+        if self.status != 0 {
+            self.status
+        } else if self
+            .completed_time
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            2
+        } else {
+            0
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.effective_status() == 0
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -652,5 +676,29 @@ mod tests {
         assert_eq!(dto.id, "focus-1");
         assert_eq!(dto.focus_type, Some(1));
         assert_eq!(dto.duration, Some(2100));
+    }
+
+    #[test]
+    fn task_dto_treats_completed_time_and_non_zero_status_as_not_open() {
+        let completed_by_time: TickTickTaskDto = serde_json::from_str(
+            r#"{"id":"t1","projectId":"p1","title":"Done","completedTime":"2026-12-14T10:00:00.000+0000"}"#,
+        )
+        .unwrap();
+        assert_eq!(completed_by_time.effective_status(), 2);
+        assert!(!completed_by_time.is_open());
+
+        let abandoned: TickTickTaskDto = serde_json::from_str(
+            r#"{"id":"t2","projectId":"p1","title":"WontDo","status":-1}"#,
+        )
+        .unwrap();
+        assert_eq!(abandoned.effective_status(), -1);
+        assert!(!abandoned.is_open());
+
+        let open: TickTickTaskDto = serde_json::from_str(
+            r#"{"id":"t3","projectId":"p1","title":"Open","status":0,"completedTime":""}"#,
+        )
+        .unwrap();
+        assert_eq!(open.effective_status(), 0);
+        assert!(open.is_open());
     }
 }

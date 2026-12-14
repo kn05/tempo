@@ -68,6 +68,18 @@ pub const SETTING_TICKTICK_LAST_SYNC_ERROR: &str = "ticktick_last_sync_error";
 const SETTING_SUBTASK_PROJECT_PREFIX: &str = "ticktick_subtask_project:";
 const SETTING_SUBTASK_META_PREFIX: &str = "ticktick_subtask_meta:";
 
+/// Controls which previously cached open TickTick tasks (`status = 0`) are marked completed
+/// (`status = 2`) when absent from a fresh Pull snapshot.
+#[derive(Debug, Clone)]
+pub enum TaskPruneScope {
+    None,
+    All,
+    Scoped {
+        project_ids: HashSet<String>,
+        include_inbox: bool,
+    },
+}
+
 /// Persistent remote metadata for a TickTick task or focus record created from a local
 /// `time_entries` row. Enables in-place updates, project moves, parent re-linking, focus
 /// delete+recreate edits, and race-free concurrent edits.
@@ -1174,7 +1186,9 @@ impl Database {
             values.push(rusqlite::types::Value::Text(needle));
         }
 
-        sql.push_str(" ORDER BY status ASC, synced_at DESC, title COLLATE NOCASE ASC LIMIT ?");
+        sql.push_str(
+            " ORDER BY CASE WHEN status = 0 THEN 0 ELSE 1 END ASC, status ASC, synced_at DESC, title COLLATE NOCASE ASC LIMIT ?",
+        );
         values.push(rusqlite::types::Value::Integer(clamped_limit));
 
         let mut stmt = conn.prepare(&sql)?;
@@ -1277,6 +1291,24 @@ impl Database {
         ticktick_tags: &[(String, Option<String>)],
         synced_at: i64,
         prune_missing_tasks: bool,
+    ) -> DbResult<()> {
+        let scope = if prune_missing_tasks {
+            TaskPruneScope::All
+        } else {
+            TaskPruneScope::None
+        };
+        self.sync_ticktick_cache_scoped(projects, tasks, ticktick_tags, synced_at, scope)
+    }
+
+    /// Transactionally applies a TickTick Pull snapshot with granular per-project pruning so a
+    /// single failing project does not prevent completed tasks in other projects from being pruned.
+    pub fn sync_ticktick_cache_scoped(
+        &self,
+        projects: &[TickTickProject],
+        tasks: &[TickTickTask],
+        ticktick_tags: &[(String, Option<String>)],
+        synced_at: i64,
+        prune_scope: TaskPruneScope,
     ) -> DbResult<()> {
         let mut conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
         let tx = conn.transaction()?;
@@ -1392,17 +1424,62 @@ impl Database {
             )?;
         }
 
-        if prune_missing_tasks {
-            let mut stmt = tx.prepare("SELECT id FROM ticktick_tasks WHERE status = 0")?;
-            let existing_open: Vec<String> = stmt
-                .query_map([], |row| row.get(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-            for tid in existing_open {
-                if !fresh_open_task_ids.contains(&tid) {
-                    tx.execute(
-                        "UPDATE ticktick_tasks SET status = 2, synced_at = ?1 WHERE id = ?2",
-                        params![synced_at, tid],
-                    )?;
+        // Always mark open tasks belonging to closed/archived projects as completed (status = 2)
+        // so they no longer appear in active task assignment lists.
+        tx.execute(
+            "UPDATE ticktick_tasks
+             SET status = 2, synced_at = ?1
+             WHERE status = 0
+               AND project_id IN (SELECT id FROM ticktick_projects WHERE closed = 1)",
+            params![synced_at],
+        )?;
+
+        match prune_scope {
+            TaskPruneScope::None => {}
+            TaskPruneScope::All => {
+                let mut stmt = tx.prepare("SELECT id FROM ticktick_tasks WHERE status = 0")?;
+                let existing_open: Vec<String> = stmt
+                    .query_map([], |row| row.get(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                for tid in existing_open {
+                    if !fresh_open_task_ids.contains(&tid) {
+                        tx.execute(
+                            "UPDATE ticktick_tasks SET status = 2, synced_at = ?1 WHERE id = ?2",
+                            params![synced_at, tid],
+                        )?;
+                    }
+                }
+            }
+            TaskPruneScope::Scoped {
+                project_ids,
+                include_inbox,
+            } => {
+                let mut stmt = tx.prepare(
+                    "SELECT t.id, t.project_id, COALESCE(p.is_inbox, 0)
+                     FROM ticktick_tasks t
+                     LEFT JOIN ticktick_projects p ON p.id = t.project_id
+                     WHERE t.status = 0",
+                )?;
+                let existing_open: Vec<(String, String, bool)> = stmt
+                    .query_map([], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, i32>(2)? != 0,
+                        ))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?;
+                for (tid, pid, is_inbox) in existing_open {
+                    let is_inbox_project =
+                        is_inbox || pid.to_ascii_lowercase().starts_with("inbox");
+                    let in_scope =
+                        (include_inbox && is_inbox_project) || project_ids.contains(&pid);
+                    if in_scope && !fresh_open_task_ids.contains(&tid) {
+                        tx.execute(
+                            "UPDATE ticktick_tasks SET status = 2, synced_at = ?1 WHERE id = ?2",
+                            params![synced_at, tid],
+                        )?;
+                    }
                 }
             }
         }

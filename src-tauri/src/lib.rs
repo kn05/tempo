@@ -20,7 +20,7 @@ use tempo_core::{
     ParsedQuickEntry, PresenceOverride, SaveOAuthConfigInput, ShortcutStatus, StartTimerInput,
     SyncMode, SyncStatus, SyncWorkerHandle, Tag, TickTickConnectionStatus, TickTickProject,
     TickTickPullResult, TickTickService, TickTickSyncBatchResult, TickTickTask, TimeEntry,
-    UpdateTimeEntryInput, DEFAULT_SYNC_WORKER_INTERVAL_SECS,
+    UpdateTimeEntryInput, DEFAULT_CACHE_PULL_INTERVAL_SECS, DEFAULT_SYNC_WORKER_INTERVAL_SECS,
 };
 
 use crate::shortcuts::ShortcutManager;
@@ -722,12 +722,17 @@ pub fn run() {
                 Arc::new(CredentialManager::system_keyring()),
             ));
             let sync_app_handle = app.handle().clone();
-            let (sync_worker, sync_worker_future) = SyncWorkerHandle::prepare(
+            let cache_app_handle = app.handle().clone();
+            let (sync_worker, sync_worker_future) = SyncWorkerHandle::prepare_with_cache_pull(
                 Arc::clone(&ticktick),
                 Duration::from_secs(DEFAULT_SYNC_WORKER_INTERVAL_SECS),
+                Duration::from_secs(DEFAULT_CACHE_PULL_INTERVAL_SECS),
                 move |_batch| {
                     let _ = sync_app_handle.emit(EVENT_ENTRIES_CHANGED, ());
                     let _ = sync_app_handle.emit(EVENT_TICKTICK_CHANGED, ());
+                },
+                move |_pull| {
+                    let _ = cache_app_handle.emit(EVENT_TICKTICK_CHANGED, ());
                 },
             );
             tauri::async_runtime::spawn(sync_worker_future);

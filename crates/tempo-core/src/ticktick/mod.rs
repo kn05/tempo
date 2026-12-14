@@ -22,6 +22,6 @@ pub use secrets::{
 };
 pub use sync::{
     detect_local_time_zone, retry_backoff_ms, PendingOAuthSession, SyncServiceError,
-    SyncWorkerHandle, TickTickService, DEFAULT_OAUTH_TIMEOUT_SECS,
-    DEFAULT_SYNC_WORKER_INTERVAL_SECS, MAX_AUTO_SYNC_RETRIES,
+    SyncWorkerHandle, TickTickService, DEFAULT_CACHE_PULL_INTERVAL_SECS,
+    DEFAULT_OAUTH_TIMEOUT_SECS, DEFAULT_SYNC_WORKER_INTERVAL_SECS, MAX_AUTO_SYNC_RETRIES,
 };

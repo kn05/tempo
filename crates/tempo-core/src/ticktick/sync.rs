@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,7 +9,7 @@ use thiserror::Error;
 use tokio::sync::{oneshot, Mutex as AsyncMutex, Notify};
 
 use crate::db::{
-    Database, DbError, SyncedSubtaskMeta, SETTING_TICKTICK_LAST_PULL_AT,
+    Database, DbError, SyncedSubtaskMeta, TaskPruneScope, SETTING_TICKTICK_LAST_PULL_AT,
     SETTING_TICKTICK_LAST_SYNC_ERROR,
 };
 use crate::models::{
@@ -30,6 +30,7 @@ use crate::ticktick::secrets::{CredentialManager, SecretError, TickTickCredentia
 
 pub const DEFAULT_OAUTH_TIMEOUT_SECS: u64 = 300;
 pub const DEFAULT_SYNC_WORKER_INTERVAL_SECS: u64 = 30;
+pub const DEFAULT_CACHE_PULL_INTERVAL_SECS: u64 = 120;
 pub const MAX_AUTO_SYNC_RETRIES: i64 = 5;
 
 const TOKEN_REFRESH_LEEWAY_MS: i64 = 60_000;
@@ -401,11 +402,16 @@ impl TickTickService {
         // 2. Fetch Inbox data
         let mut inbox_tasks = Vec::new();
         let mut partial_task_failure = false;
+        let mut inbox_fetched = false;
         match self
             .execute_api(|client| async move { client.get_inbox_data().await })
             .await
         {
-            Ok(data) => inbox_tasks = data.tasks,
+            Ok(data) => {
+                inbox_fetched = true;
+                inbox_tasks = data.tasks;
+            }
+            Err(SyncServiceError::Unauthorized) => return Err(SyncServiceError::Unauthorized),
             Err(err) => {
                 partial_task_failure = true;
                 warnings.push(format!("Inbox 조회 경고: {err}"));
@@ -413,6 +419,18 @@ impl TickTickService {
         }
 
         // 3. Fetch open tasks per open project
+        let open_project_ids: HashSet<String> = remote_projects
+            .iter()
+            .filter(|p| !p.closed)
+            .map(|p| p.id.clone())
+            .collect();
+        let closed_project_ids: HashSet<String> = remote_projects
+            .iter()
+            .filter(|p| p.closed)
+            .map(|p| p.id.clone())
+            .collect();
+        let mut fetched_project_ids: HashSet<String> = HashSet::new();
+
         let mut task_map: HashMap<String, TickTickTaskDto> = HashMap::new();
         for task in inbox_tasks {
             task_map.insert(task.id.clone(), task);
@@ -428,6 +446,7 @@ impl TickTickService {
                 .await
             {
                 Ok(data) => {
+                    fetched_project_ids.insert(proj.id.clone());
                     for task in data.tasks {
                         task_map.insert(task.id.clone(), task);
                     }
@@ -441,16 +460,30 @@ impl TickTickService {
         }
 
         // 4. Supplement via POST /open/v1/task/filter (also discovers concrete inbox ID / subtasks)
+        let filter_req = TaskFilterRequest {
+            status: Some(vec![0]),
+            ..Default::default()
+        };
         match self
-            .execute_api(|client| async move {
-                client.filter_tasks(&TaskFilterRequest::default()).await
+            .execute_api(|client| {
+                let req = filter_req.clone();
+                async move { client.filter_tasks(&req).await }
             })
             .await
         {
             Ok(filtered) => {
                 for task in filtered {
-                    if task.status == 0 {
-                        task_map.entry(task.id.clone()).or_insert(task);
+                    if closed_project_ids.contains(&task.project_id) {
+                        continue;
+                    }
+                    let is_inbox_project = task.project_id.to_ascii_lowercase().starts_with("inbox");
+                    if task.is_open() {
+                        if open_project_ids.contains(&task.project_id) || is_inbox_project {
+                            task_map.entry(task.id.clone()).or_insert(task);
+                        }
+                    } else {
+                        // Explicitly propagate completed/abandoned status even during partial pulls.
+                        task_map.insert(task.id.clone(), task);
                     }
                 }
             }
@@ -521,30 +554,42 @@ impl TickTickService {
 
         let cached_tasks: Vec<TickTickTask> = task_map
             .into_values()
-            .map(|dto| TickTickTask {
-                id: dto.id,
-                project_id: dto.project_id,
-                parent_id: dto.parent_id,
-                title: dto.title,
-                content: dto.content,
-                tags: dto.tags,
-                status: dto.status,
-                start_date: dto.start_date,
-                due_date: dto.due_date,
-                synced_at,
+            .map(|dto| {
+                let status = dto.effective_status();
+                TickTickTask {
+                    id: dto.id,
+                    project_id: dto.project_id,
+                    parent_id: dto.parent_id,
+                    title: dto.title,
+                    content: dto.content,
+                    tags: dto.tags,
+                    status,
+                    start_date: dto.start_date,
+                    due_date: dto.due_date,
+                    synced_at,
+                }
             })
             .collect();
 
         let projects_synced = cached_projects.len();
-        let tasks_synced = cached_tasks.len();
+        let tasks_synced = cached_tasks.iter().filter(|t| t.status == 0).count();
         let tags_synced = tags_to_sync.len();
 
-        self.db.sync_ticktick_cache(
+        let prune_scope = if !partial_task_failure {
+            TaskPruneScope::All
+        } else {
+            TaskPruneScope::Scoped {
+                project_ids: fetched_project_ids,
+                include_inbox: inbox_fetched,
+            }
+        };
+
+        self.db.sync_ticktick_cache_scoped(
             &cached_projects,
             &cached_tasks,
             &tags_to_sync,
             synced_at,
-            !partial_task_failure,
+            prune_scope,
         )?;
         self.record_last_error(None);
 
@@ -555,6 +600,16 @@ impl TickTickService {
             synced_at,
             warnings,
         })
+    }
+
+    /// Pulls fresh TickTick projects/tasks/tags only if credentials are currently configured.
+    pub async fn pull_cache_if_connected(
+        &self,
+    ) -> Result<Option<TickTickPullResult>, SyncServiceError> {
+        if self.credentials.load_credentials()?.is_none() {
+            return Ok(None);
+        }
+        self.pull_cache().await.map(Some)
     }
 
     /// Marks a completed local time entry as `pending` in the offline sync queue and wakes the worker.
@@ -1320,6 +1375,65 @@ impl SyncWorkerHandle {
                             if batch.processed > 0 {
                                 on_change(batch);
                             }
+                        }
+                    }
+                }
+            }
+        };
+
+        (
+            Self {
+                shutdown_tx: Mutex::new(Some(shutdown_tx)),
+            },
+            fut,
+        )
+    }
+
+    /// Prepares a handle and an async worker future that drains the push sync queue AND
+    /// periodically refreshes the TickTick projects/tasks cache in the background when connected.
+    pub fn prepare_with_cache_pull<F, P>(
+        service: Arc<TickTickService>,
+        poll_interval: Duration,
+        cache_pull_interval: Duration,
+        on_change: F,
+        on_cache_pull: P,
+    ) -> (Self, impl Future<Output = ()> + Send + 'static)
+    where
+        F: Fn(TickTickSyncBatchResult) + Send + Sync + 'static,
+        P: Fn(TickTickPullResult) + Send + Sync + 'static,
+    {
+        let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
+        let wake = Arc::clone(&service.wake_notify);
+        let interval = poll_interval.max(Duration::from_secs(5));
+        let pull_interval = cache_pull_interval.max(Duration::from_secs(30));
+
+        let fut = async move {
+            let mut pull_timer = tokio::time::interval_at(
+                tokio::time::Instant::now() + Duration::from_secs(2),
+                pull_interval,
+            );
+            pull_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+            loop {
+                tokio::select! {
+                    _ = &mut shutdown_rx => break,
+                    _ = wake.notified() => {
+                        if let Ok(batch) = service.process_sync_queue(false).await {
+                            if batch.processed > 0 {
+                                on_change(batch);
+                            }
+                        }
+                    }
+                    _ = tokio::time::sleep(interval) => {
+                        if let Ok(batch) = service.process_sync_queue(true).await {
+                            if batch.processed > 0 {
+                                on_change(batch);
+                            }
+                        }
+                    }
+                    _ = pull_timer.tick() => {
+                        if let Ok(Some(result)) = service.pull_cache_if_connected().await {
+                            on_cache_pull(result);
                         }
                     }
                 }
@@ -2572,5 +2686,141 @@ mod tests {
         let batch = service.retry_failed_syncs().await.unwrap();
         assert_eq!(batch.synced, 1);
         assert_eq!(create_calls.load(Ordering::SeqCst), 2); // No duplicate focus record!
+    }
+
+    #[tokio::test]
+    async fn pull_prunes_completed_tasks_in_succeeded_projects_even_when_another_project_fails_and_handles_completed_time() {
+        let round = Arc::new(AtomicUsize::new(0));
+        let round_srv = Arc::clone(&round);
+
+        let (base_url, recorded) = spawn_mock_server(move |req| {
+            let r = round_srv.load(Ordering::SeqCst);
+            match (req.method.as_str(), req.path.as_str()) {
+                ("GET", "/open/v1/project") => {
+                    if r == 0 {
+                        (
+                            200,
+                            r#"[
+                                {"id":"p-good","name":"Good","closed":false},
+                                {"id":"p-flaky","name":"Flaky","closed":false},
+                                {"id":"p-archive","name":"Archive","closed":false}
+                            ]"#
+                            .into(),
+                        )
+                    } else {
+                        (
+                            200,
+                            r#"[
+                                {"id":"p-good","name":"Good","closed":false},
+                                {"id":"p-flaky","name":"Flaky","closed":false},
+                                {"id":"p-archive","name":"Archive","closed":true}
+                            ]"#
+                            .into(),
+                        )
+                    }
+                }
+                ("GET", "/open/v1/project/inbox/data") => (200, r#"{"tasks":[]}"#.into()),
+                ("GET", "/open/v1/project/p-good/data") => {
+                    if r == 0 {
+                        (
+                            200,
+                            r#"{"tasks":[
+                                {"id":"t-stay","projectId":"p-good","title":"Stay Open","status":0},
+                                {"id":"t-done","projectId":"p-good","title":"Will Complete","status":0}
+                            ]}"#
+                            .into(),
+                        )
+                    } else {
+                        (
+                            200,
+                            r#"{"tasks":[
+                                {"id":"t-stay","projectId":"p-good","title":"Stay Open","status":0},
+                                {"id":"t-done-by-time","projectId":"p-good","title":"Completed By Time","completedTime":"2026-12-15T01:00:00.000+0000"}
+                            ]}"#
+                            .into(),
+                        )
+                    }
+                }
+                ("GET", "/open/v1/project/p-flaky/data") => {
+                    if r == 0 {
+                        (
+                            200,
+                            r#"{"tasks":[{"id":"t-flaky","projectId":"p-flaky","title":"Flaky Open","status":0}]}"#
+                                .into(),
+                        )
+                    } else {
+                        // Simulate a single failing project during round 1.
+                        (500, r#"{"error":"temporary"}"#.into())
+                    }
+                }
+                ("GET", "/open/v1/project/p-archive/data") => (
+                    200,
+                    r#"{"tasks":[{"id":"t-archived","projectId":"p-archive","title":"Archived Task","status":0}]}"#
+                        .into(),
+                ),
+                ("POST", "/open/v1/task/filter") => {
+                    let body: serde_json::Value = serde_json::from_str(&req.body).unwrap();
+                    assert_eq!(body["status"], serde_json::json!([0]));
+                    if r == 0 {
+                        (200, "[]".into())
+                    } else {
+                        // Even if filter returns a task from a closed project or an abandoned task,
+                        // neither should remain open.
+                        (
+                            200,
+                            r#"[
+                                {"id":"t-archived","projectId":"p-archive","title":"Archived Task","status":0},
+                                {"id":"t-abandoned","projectId":"p-good","title":"Abandoned","status":-1}
+                            ]"#
+                            .into(),
+                        )
+                    }
+                }
+                ("GET", "/open/v1/tag") => (200, "[]".into()),
+                _ => (404, "{}".into()),
+            }
+        })
+        .await;
+
+        let (db, _store, service) = make_service(&base_url);
+        service.connect_personal_token("tok").await.unwrap();
+
+        let pull0 = service.pull_cache().await.unwrap();
+        assert_eq!(pull0.tasks_synced, 4);
+
+        // Round 1: p-flaky fails, p-archive closes, t-done is completed in p-good.
+        round.store(1, Ordering::SeqCst);
+        let pull1 = service.pull_cache().await.unwrap();
+        assert!(!pull1.warnings.is_empty());
+
+        // t-done in succeeded project p-good MUST be pruned to completed (status = 2).
+        assert_eq!(db.get_ticktick_task("t-done").unwrap().unwrap().status, 2);
+        // t-done-by-time MUST be stored as completed (status = 2), not open.
+        assert_eq!(
+            db.get_ticktick_task("t-done-by-time").unwrap().unwrap().status,
+            2
+        );
+        // t-archived in closed project p-archive MUST be marked completed (status = 2).
+        assert_eq!(
+            db.get_ticktick_task("t-archived").unwrap().unwrap().status,
+            2
+        );
+        // t-abandoned MUST keep status = -1.
+        assert_eq!(
+            db.get_ticktick_task("t-abandoned").unwrap().unwrap().status,
+            -1
+        );
+        // t-flaky in failed project p-flaky MUST remain open (not erroneously wiped).
+        assert_eq!(db.get_ticktick_task("t-flaky").unwrap().unwrap().status, 0);
+        // t-stay MUST remain open.
+        assert_eq!(db.get_ticktick_task("t-stay").unwrap().unwrap().status, 0);
+
+        // list_ticktick_tasks orders open (status = 0) tasks before abandoned (-1) and completed (2).
+        let listed = db.list_ticktick_tasks(None, None, None, 10).unwrap();
+        assert_eq!(listed[0].status, 0);
+        assert_eq!(listed[1].status, 0);
+
+        let reqs = recorded.lock().unwrap();
+        assert!(reqs.iter().any(|r| r.method == "POST" && r.path == "/open/v1/task/filter"));
     }
 }

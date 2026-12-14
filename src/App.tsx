@@ -145,6 +145,10 @@ export default function App() {
 
   const timerInputRef = useRef<HTMLInputElement>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const silentPullInFlightRef = useRef(false);
+  const lastSilentPullAttemptRef = useRef(0);
+  const lastPullAtRef = useRef<number | null>(null);
+  lastPullAtRef.current = ticktickStatus?.lastPullAt ?? null;
 
   const showToast = useCallback(
     (message: string, options?: { actionLabel?: string; onAction?: () => void; durationMs?: number }) => {
@@ -217,7 +221,7 @@ export default function App() {
       getRunningTimer(),
       listTimeEntries(200),
       listTickTickProjects(false),
-      listTickTickTasks({ limit: 300 }),
+      listTickTickTasks({ limit: 500 }),
       listTags(),
       getPendingIdlePrompt(),
       getSettings(),
@@ -261,11 +265,70 @@ export default function App() {
     void refreshTimelineForDate(timelineDate, settings.timelineMinDurationMs);
   }, [timelineDate, settings, refreshTimelineForDate]);
 
+  const syncTickTickTasksSilently = useCallback(
+    async (options?: { minAgeMs?: number; force?: boolean }) => {
+      if (!ticktickStatus?.connected) return;
+      if (silentPullInFlightRef.current) return;
+      const now = Date.now();
+      const minAgeMs = options?.minAgeMs ?? 15_000;
+      if (!options?.force) {
+        const lastPull = Math.max(
+          lastPullAtRef.current ?? 0,
+          lastSilentPullAttemptRef.current,
+        );
+        if (now - lastPull < minAgeMs) return;
+      }
+
+      silentPullInFlightRef.current = true;
+      lastSilentPullAttemptRef.current = now;
+      try {
+        await pullTickTickCache();
+        await refresh();
+      } catch {
+        // Ignore transient offline/network errors during background refresh.
+      } finally {
+        silentPullInFlightRef.current = false;
+      }
+    },
+    [ticktickStatus?.connected, refresh],
+  );
+
+  const handleEnsureFreshTasks = useCallback(() => {
+    void syncTickTickTasksSilently({ minAgeMs: 10_000 });
+  }, [syncTickTickTasksSilently]);
+
+  const handleRefreshTimeline = useCallback(async () => {
+    if (ticktickStatus?.connected) {
+      await syncTickTickTasksSilently({ force: true });
+    }
+    await refresh();
+  }, [ticktickStatus?.connected, syncTickTickTasksSilently, refresh]);
+
   useEffect(() => {
     if (activeTab === "settings") {
       void refreshDiscoverableApps();
+    } else if (activeTab === "timeline" || activeTab === "ticktick") {
+      void syncTickTickTasksSilently({ minAgeMs: 15_000 });
     }
-  }, [activeTab, refreshDiscoverableApps]);
+  }, [activeTab, refreshDiscoverableApps, syncTickTickTasksSilently]);
+
+  useEffect(() => {
+    if (activeTab !== "timeline" || !ticktickStatus?.connected) return;
+    function handleWindowFocus() {
+      void syncTickTickTasksSilently({ minAgeMs: 5_000 });
+    }
+    function handleVisibilityChange() {
+      if (document.visibilityState === "visible") {
+        void syncTickTickTasksSilently({ minAgeMs: 5_000 });
+      }
+    }
+    window.addEventListener("focus", handleWindowFocus);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.removeEventListener("focus", handleWindowFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [activeTab, ticktickStatus?.connected, syncTickTickTasksSilently]);
 
   useEffect(() => {
     let disposed = false;
@@ -672,7 +735,8 @@ export default function App() {
               minDurationMs={settings?.timelineMinDurationMs ?? 0}
               excludedProcesses={settings?.excludedProcesses ?? []}
               defaultSyncMode={settings?.syncMode ?? "subtask"}
-              onRefresh={refresh}
+              onRefresh={handleRefreshTimeline}
+              onEnsureFreshTasks={handleEnsureFreshTasks}
               onExcludeProcess={handleExcludeProcess}
               onCreateEntry={handleCreateEntry}
               onUpdateEntry={handleUpdateEntry}

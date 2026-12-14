@@ -18,7 +18,7 @@ pub use ticktick::{
     detect_local_time_zone, CredentialManager, KeyringSecretStore, MemorySecretStore,
     OAuthEndpoints, OAuthError, PendingOAuthSession, SecretError, SecretStore, SyncServiceError,
     SyncWorkerHandle, TickTickClient, TickTickCredentials, TickTickError, TickTickService,
-    DEFAULT_SYNC_WORKER_INTERVAL_SECS,
+    DEFAULT_CACHE_PULL_INTERVAL_SECS, DEFAULT_SYNC_WORKER_INTERVAL_SECS,
 };
 pub use tracker::{
     create_platform_idle_detector, create_platform_tracker, matches_any_process,

@@ -25,6 +25,7 @@ import {
   parseQuickEntry,
   stripTokenRange,
 } from "../lib/quickEntry";
+import { getAssignableOpenTasks } from "../lib/ticktick";
 import { formatDurationHms } from "../lib/time";
 import type {
   StartTimerInput,
@@ -165,7 +166,7 @@ export function TimerBar({
     }
 
     const q = parsedInline.description.trim().toLowerCase();
-    const openTasks = tasks.filter((t) => t.status === 0);
+    const openTasks = getAssignableOpenTasks(tasks, projects);
     const matchedTasks = openTasks
       .filter((t) => {
         if (!q) return true;

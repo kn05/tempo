@@ -34,6 +34,7 @@ import {
   processNameMatches,
   suggestDescriptionFromLogs,
 } from "../lib/time";
+import { getAssignableOpenTasks } from "../lib/ticktick";
 import {
   buildTimelineBlocks,
   layoutTimeEntries,
@@ -73,6 +74,7 @@ interface TimelineViewProps {
   excludedProcesses: string[];
   defaultSyncMode: SyncMode;
   onRefresh: () => Promise<void>;
+  onEnsureFreshTasks?: () => void;
   onExcludeProcess: (processName: string) => Promise<void>;
   onCreateEntry: (input: CreateTimeEntryInput) => Promise<TimeEntry>;
   onUpdateEntry: (id: string, input: UpdateTimeEntryInput) => Promise<void>;
@@ -124,6 +126,7 @@ export function TimelineView({
   excludedProcesses,
   defaultSyncMode,
   onRefresh,
+  onEnsureFreshTasks,
   onExcludeProcess,
   onCreateEntry,
   onUpdateEntry,
@@ -155,6 +158,7 @@ export function TimelineView({
   const [draftCompleteParent, setDraftCompleteParent] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   // Quick edit draft for inspected Time Entry
   const [entryEditDesc, setEntryEditDesc] = useState("");
@@ -185,7 +189,15 @@ export function TimelineView({
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const taskMap = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
   const tagMap = useMemo(() => new Map(tags.map((t) => [t.id, t])), [tags]);
-  const openTasks = useMemo(() => tasks.filter((t) => t.status === 0), [tasks]);
+  const openTasks = useMemo(() => getAssignableOpenTasks(tasks, projects), [tasks, projects]);
+  const openTaskIdSet = useMemo(() => new Set(openTasks.map((t) => t.id)), [openTasks]);
+
+  useEffect(() => {
+    if (draftTaskId && !openTaskIdSet.has(draftTaskId)) {
+      setDraftTaskId(null);
+      setDraftCompleteParent(false);
+    }
+  }, [draftTaskId, openTaskIdSet]);
 
   const clampedActivities = useMemo<ClampedActivity[]>(() => {
     const out: ClampedActivity[] = [];
@@ -317,6 +329,23 @@ export function TimelineView({
     setEntryEditTagIds([...inspectedEntry.tagIds]);
     setEntryEditCompleteParent(inspectedEntry.completeParentTask);
   }, [inspectedEntry]);
+
+  const isAssigningTask = Boolean(activeSelectionRange || inspectedEntryId);
+  useEffect(() => {
+    if (isAssigningTask) {
+      onEnsureFreshTasks?.();
+    }
+  }, [isAssigningTask, onEnsureFreshTasks]);
+
+  async function handleRefreshClick() {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await onRefresh();
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   function tsToY(ts: number): number {
     return ((ts - dayStartMs) / 3_600_000) * pxPerHour;
@@ -655,11 +684,12 @@ export function TimelineView({
 
           <button
             type="button"
-            onClick={() => void onRefresh()}
-            title="새로고침"
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface text-fg-muted transition-colors hover:bg-control hover:text-fg"
+            disabled={refreshing}
+            onClick={() => void handleRefreshClick()}
+            title="새로고침 (TickTick 태스크 동기화 포함)"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface text-fg-muted transition-colors hover:bg-control hover:text-fg disabled:opacity-50"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
           </button>
         </div>
       </div>
@@ -1317,6 +1347,7 @@ export function TimelineView({
                     <CheckSquare className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-indigo-500/80 dark:text-indigo-400/80" />
                     <select
                       value={draftTaskId ?? ""}
+                      onFocus={() => onEnsureFreshTasks?.()}
                       onChange={(e) => {
                         const taskId = e.target.value || null;
                         setDraftTaskId(taskId);
@@ -1505,6 +1536,7 @@ export function TimelineView({
                   <CheckSquare className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-indigo-500/80 dark:text-indigo-400/80" />
                   <select
                     value={entryEditTaskId ?? ""}
+                    onFocus={() => onEnsureFreshTasks?.()}
                     onChange={(e) => {
                       const taskId = e.target.value || null;
                       setEntryEditTaskId(taskId);

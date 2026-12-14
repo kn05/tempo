@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { getAssignableOpenTasks } from "../lib/ticktick";
 import {
   applyTimeInputToDate,
   formatDateKey,
@@ -264,7 +265,7 @@ export function TimerListView({
     setEditError(null);
   }
 
-  const openTasks = useMemo(() => tasks.filter((t) => t.status === 0), [tasks]);
+  const openTasks = useMemo(() => getAssignableOpenTasks(tasks, projects), [tasks, projects]);
   const pendingSyncCount = useMemo(
     () => entries.filter((e) => e.endedAt !== null && e.syncStatus === "pending").length,
     [entries],
