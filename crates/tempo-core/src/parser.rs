@@ -2,6 +2,8 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::models::TickTickProject;
+
 /// Result of parsing `@project` and `#tag` quick-entry syntax from a timer input string.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -108,9 +110,67 @@ pub fn parse_quick_entry(input: &str) -> ParsedQuickEntry {
     }
 }
 
+/// Resolves an `@project` hint against cached projects, case-insensitively: an exact name match
+/// wins, then a name prefix, then a substring. Mirrors `matchProjectByHint` in
+/// `src/lib/quickEntry.ts`.
+pub fn match_project_by_hint<'a>(
+    hint: &str,
+    projects: &'a [TickTickProject],
+) -> Option<&'a TickTickProject> {
+    let needle = hint.trim().to_lowercase();
+    if needle.is_empty() {
+        return None;
+    }
+    let lowered: Vec<String> = projects.iter().map(|p| p.name.to_lowercase()).collect();
+    let pick = |pred: &dyn Fn(&str) -> bool| {
+        lowered
+            .iter()
+            .position(|name| pred(name))
+            .map(|idx| &projects[idx])
+    };
+    pick(&|name| name == needle)
+        .or_else(|| pick(&|name| name.starts_with(&needle)))
+        .or_else(|| pick(&|name| name.contains(&needle)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn project(id: &str, name: &str) -> TickTickProject {
+        TickTickProject {
+            id: id.into(),
+            name: name.into(),
+            color: None,
+            sort_order: 0,
+            is_inbox: false,
+            closed: false,
+            synced_at: 0,
+        }
+    }
+
+    #[test]
+    fn matches_project_hint_by_exact_then_prefix_then_substring() {
+        let projects = vec![
+            project("p1", "Homework"),
+            project("p2", "Work Stuff"),
+            project("p3", "Work"),
+        ];
+        assert_eq!(
+            match_project_by_hint("work", &projects).map(|p| p.id.as_str()),
+            Some("p3")
+        );
+        assert_eq!(
+            match_project_by_hint("Work S", &projects).map(|p| p.id.as_str()),
+            Some("p2")
+        );
+        assert_eq!(
+            match_project_by_hint("mew", &projects).map(|p| p.id.as_str()),
+            Some("p1")
+        );
+        assert!(match_project_by_hint("  ", &projects).is_none());
+        assert!(match_project_by_hint("garden", &projects).is_none());
+    }
 
     #[test]
     fn parses_project_and_multiple_tags_with_unicode() {

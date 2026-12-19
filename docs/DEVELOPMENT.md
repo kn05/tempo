@@ -67,7 +67,11 @@
 4. **Windows Tauri v2 데드락 & 런타임 주의**
    * `WebviewWindowBuilder::build()`와 `GlobalShortcutExt::on_shortcut` / `unregister_all`은 내부적으로 `run_on_main_thread` + 블로킹 `recv()`를 사용합니다. `src-tauri`에서 이들을 호출하는 커맨드는 반드시 `async fn`으로 선언하거나 `tauri::async_runtime::spawn`에서 호출합니다.
    * `.setup()`은 동기 메인 스레드에서 실행되므로 `tokio::spawn` 대신 `tauri::async_runtime::spawn`을 사용합니다(예: `SyncWorkerHandle::prepare`).
-5. **시크릿 & 로컬 파일**
+5. **Memory budget: no WebView2 while resident**
+   * Most of the day tempo sits in the tray, so that state must not keep a WebView2 instance alive: one WebView2 window brings a whole Chromium process set (browser, GPU, renderer and utility processes, typically well over 100 MB), while the Rust process alone needs a small fraction of that.
+   * The main window is destroyed on close, not hidden. The mini timer is a native Win32 window ([src-tauri/src/mini_timer.rs](../src-tauri/src/mini_timer.rs), GDI/GDI+), not a WebView. Do not add hidden or background WebView windows.
+   * `WINDOWS_WEBVIEW_ARGS` in `src-tauri/src/lib.rs` and `additionalBrowserArgs` in `tauri.conf.json` must stay identical; they turn off GPU rasterization, the spare renderer and background services. A minimized main window asks WebView2 for its low memory target.
+6. **시크릿 & 로컬 파일**
    * `.env`에 `TICKTICK_TOKEN`이 저장되어 있으며 `.gitignore`에 등록되어 있습니다. **토큰·시크릿 값은 로그·SQLite·문서·응답에 절대 출력/저장하지 않습니다.**
 
 ---
@@ -90,9 +94,10 @@
 | `crates/tempo-core/src/ticktick/sync.rs` | `TickTickService`(인증·Pull 캐싱·2-Step 멱등 Push·자동 토큰 갱신) 및 `SyncWorkerHandle` 백그라운드 비동기 큐 워커 | Phase 3 완료 |
 | `src-tauri/src/shortcuts.rs` | `tauri-plugin-global-shortcut` v2 전역 단축키 관리자 (`ShortcutManager`) | 완료 |
 | `src-tauri/src/tray.rs` | 동적 트레이 아이콘/툴팁, `Start/Stop Timer`(종료 시 자동 동기화 훅 포함), `Open tempo`, `Mini Timer`, `Quit` | Phase 3 완료 |
-| `src-tauri/src/lib.rs` | Tauri v2 앱 셸, 수집기 + TickTick 동기화 워커, 멀티 윈도우(`main` + `mini`), 38개 IPC 커맨드, 5종 이벤트 발행 | Phase 3 완료 |
+| `src-tauri/src/lib.rs` | Tauri v2 앱 셸, 수집기 + TickTick 동기화 워커, `main` WebView window, 34 IPC commands, 5종 이벤트 발행 | Phase 3 완료 |
+| `src-tauri/src/mini_timer.rs` | Native Win32 always-on-top mini timer (GDI/GDI+, no WebView2), follows `timer-changed` / `entries-changed` / `settings-changed` | Done |
 | `src/types.ts`, `src/lib/quickEntry.ts`, `src/lib/time.ts`, `src/lib/tauri.ts` | TS 도메인 타입, 빠른 입력 파서, 날짜/시간 유틸리티, 38개 IPC 래퍼 + 멀티탭 브라우저 프리뷰 폴백 | Phase 3 완료 |
-| `src/components/ProjectPicker.tsx`, `TagPicker.tsx`, `TimerBar.tsx`, `MiniTimer.tsx` | 프로젝트/태그 피커, 상단 타이머 바, 프레임리스 미니 타이머 | 완료 |
+| `src/components/ProjectPicker.tsx`, `TagPicker.tsx`, `TimerBar.tsx` | 프로젝트/태그 피커, 상단 타이머 바 | 완료 |
 | `src/components/TimerListView.tsx`, `TimelineView.tsx` | 날짜별 시간 기록 리스트(실패 사유 표시·일괄 전송/재시도) & 2트랙 사후 밀어넣기 타임라인 (`enqueueTickTickSync` 연결 완료) | Phase 3 완료 |
 | `src/components/TickTickView.tsx` | TickTick OAuth2/API Token 연결, Pull 캐시 새로고침, 대기/실패 큐 제어, 프로젝트/태스크 탐색 및 원클릭 타이머 시작 | Phase 3 완료 |
 | `src/components/Sidebar.tsx`, `IdleReturnModal.tsx`, `App.tsx` | 사이드바(TickTick 연결/큐 배지), 유휴 복귀 4지선다 모달, TickTick 설정(Fallback 리스트·타임존·종료 시 자동 동기화) | Phase 3 완료 |
@@ -101,13 +106,13 @@
 
 ## 4. Phase 3 완료 기준 IPC 계약 & 이벤트
 
-### 4.1 Tauri IPC 커맨드 (38개)
+### 4.1 Tauri IPC 커맨드 (34)
 * **플랫폼/수집기:** `get_platform_status`, `list_activity_logs(fromMs, toMs, minDurationMs?)`, `submit_presence_heartbeat(payload)`
 * **타이머/기록 CRUD:** `get_running_timer`, `start_timer(input)`, `stop_timer`, `list_time_entries(limit?)`, `list_time_entries_in_range(fromMs, toMs)`, `create_time_entry(input)`, `update_time_entry(id, input)`, `delete_time_entry(id)`
 * **태그 & TickTick 캐시 & 파서:** `list_tags`, `upsert_tag(name, source?, color?)`, `delete_tag(id)`, `list_ticktick_projects(includeClosed?)`, `list_ticktick_tasks(projectId?, status?, query?, limit?)`, `parse_quick_entry_input(input)`
 * **TickTick 인증 & 동기화 큐 (Phase 3 신규 10종):** `get_ticktick_status`, `save_ticktick_oauth_config(input)`, `connect_ticktick_personal_token(token)`, `start_ticktick_oauth_login`, `cancel_ticktick_oauth_login`, `disconnect_ticktick`, `pull_ticktick_cache`, `enqueue_ticktick_sync(entryId)`, `process_ticktick_sync_queue`, `retry_failed_ticktick_syncs`
 * **설정/단축키/유휴:** `get_settings`, `update_settings(settings)`, `get_shortcut_status`, `get_pending_idle_prompt`, `resolve_idle(input)`
-* **미니 타이머/창 제어:** `open_mini_timer`, `close_mini_timer`, `toggle_mini_timer`, `is_mini_timer_open`, `set_mini_timer_always_on_top(alwaysOnTop)`, `focus_main_window_cmd`
+* **Mini timer:** `toggle_mini_timer` (the native window handles pinning, focusing the main window and closing itself)
 
 ### 4.2 Tauri 이벤트 (5종)
 * `tempo://idle-return` (`IdleReturnPrompt`): 수동 타이머 실행 중 유휴 복귀 시 발행 + 메인 창 포커스.

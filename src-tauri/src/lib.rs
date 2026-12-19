@@ -1,3 +1,4 @@
+mod mini_timer;
 mod shortcuts;
 mod tray;
 
@@ -8,6 +9,7 @@ use serde::Serialize;
 use tauri::window::Color;
 use tauri::{
     AppHandle, Emitter, Manager, RunEvent, State, Theme, WebviewUrl, WebviewWindowBuilder,
+    WindowEvent,
 };
 use tauri_plugin_opener::OpenerExt;
 use tempo_core::{
@@ -33,11 +35,15 @@ pub const EVENT_TICKTICK_CHANGED: &str = "tempo://ticktick-changed";
 pub const EVENT_SETTINGS_CHANGED: &str = "tempo://settings-changed";
 
 pub const MAIN_WINDOW_LABEL: &str = "main";
-pub const MINI_WINDOW_LABEL: &str = "mini";
 
 /// Must stay identical to `app.windows[0].additionalBrowserArgs` in `tauri.conf.json`
-/// so all windows sharing the WebView2 data directory initialize cleanly on Windows.
-const WINDOWS_WEBVIEW_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,ElasticOverscroll,OverscrollHistoryNavigation";
+/// so a recreated main window joins the same WebView2 environment on Windows.
+///
+/// Besides the UI tweaks (no mini menu, overscroll or history swipe), these flags trim the
+/// Chromium process set behind the window: software rendering instead of a GPU process holding
+/// driver allocations, a single renderer without a spare one kept warm, and no background
+/// networking, component updates or translation services.
+const WINDOWS_WEBVIEW_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,ElasticOverscroll,OverscrollHistoryNavigation,SpareRendererForSitePerProcess,Translate,BackForwardCache,OptimizationHints,MediaRouter --disable-gpu --renderer-process-limit=1 --disable-background-networking --disable-component-update";
 const WINDOW_BG_COLOR_DARK: Color = Color(30, 32, 40, 255);
 const WINDOW_BG_COLOR_LIGHT: Color = Color(246, 247, 249, 255);
 
@@ -56,15 +62,51 @@ fn tauri_theme_for_app_theme(theme: AppTheme) -> Theme {
 }
 
 fn apply_window_theme(app: &AppHandle, theme: AppTheme) {
-    let bg = window_bg_for_theme(theme);
-    let native_theme = Some(tauri_theme_for_app_theme(theme));
-    for label in [MAIN_WINDOW_LABEL, MINI_WINDOW_LABEL] {
-        if let Some(win) = app.get_webview_window(label) {
-            let _ = win.set_background_color(Some(bg));
-            let _ = win.set_theme(native_theme);
-        }
+    if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let _ = win.set_background_color(Some(window_bg_for_theme(theme)));
+        let _ = win.set_theme(Some(tauri_theme_for_app_theme(theme)));
     }
 }
+
+/// Asks WebView2 to trim the renderer's caches and heaps while the main window is minimized,
+/// and restores the normal target when it comes back.
+#[cfg(windows)]
+fn sync_webview_memory_target(window: &tauri::Window) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows::core::Interface;
+
+    static LOW_TARGET: AtomicBool = AtomicBool::new(false);
+
+    let low = window.is_minimized().unwrap_or(false);
+    if LOW_TARGET.swap(low, Ordering::Relaxed) == low {
+        return;
+    }
+    let Some(webview) = window.app_handle().get_webview_window(window.label()) else {
+        return;
+    };
+    let level = if low {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+    let _ = webview.with_webview(move |platform| unsafe {
+        if let Ok(core) = platform
+            .controller()
+            .CoreWebView2()
+            .and_then(|core| core.cast::<ICoreWebView2_19>())
+        {
+            let _ = core.SetMemoryUsageTargetLevel(level);
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn sync_webview_memory_target(_window: &tauri::Window) {}
 
 pub(crate) struct AppState {
     pub db: Arc<Database>,
@@ -91,6 +133,77 @@ fn sync_tray_from_db(app: &AppHandle, state: &AppState) {
         let running = state.db.get_running_timer().ok().flatten();
         tray_ctrl.sync(app, running.as_ref(), current_timestamp_ms());
     }
+}
+
+/// Side effects shared by every way of starting a timer (main window, mini timer).
+pub(crate) fn notify_timer_started(app: &AppHandle, state: &AppState, entry: &TimeEntry) {
+    state.collector.clear_idle_prompt();
+    sync_tray_from_db(app, state);
+    let _ = app.emit(EVENT_TIMER_CHANGED, Some(entry.clone()));
+    let _ = app.emit(EVENT_ENTRIES_CHANGED, ());
+}
+
+pub(crate) fn stop_timer_and_notify(
+    app: &AppHandle,
+    state: &AppState,
+) -> Result<Option<TimeEntry>, String> {
+    let mut stopped = state
+        .db
+        .stop_running_timer(None)
+        .map_err(|e| e.to_string())?;
+    let mut auto_enqueued = false;
+    if let Some(entry) = stopped.take() {
+        if let Some(enqueued) = state.ticktick.maybe_auto_enqueue_stopped_entry(&entry) {
+            stopped = Some(enqueued);
+            auto_enqueued = true;
+        } else {
+            stopped = Some(entry);
+        }
+    }
+    state.collector.clear_idle_prompt();
+    sync_tray_from_db(app, state);
+    let _ = app.emit(EVENT_TIMER_CHANGED, Option::<TimeEntry>::None);
+    let _ = app.emit(EVENT_ENTRIES_CHANGED, ());
+    if auto_enqueued {
+        let _ = app.emit(EVENT_TICKTICK_CHANGED, ());
+    }
+    Ok(stopped)
+}
+
+pub(crate) fn update_time_entry_and_notify(
+    app: &AppHandle,
+    state: &AppState,
+    id: &str,
+    input: UpdateTimeEntryInput,
+) -> Result<Option<TimeEntry>, String> {
+    let prev = state.db.get_time_entry(id).ok().flatten();
+    let was_running = prev.as_ref().is_some_and(|entry| entry.ended_at.is_none());
+
+    let updated = state
+        .db
+        .update_time_entry(id, input)
+        .map_err(|e| e.to_string())?;
+
+    let is_still_running = updated
+        .as_ref()
+        .is_some_and(|entry| entry.ended_at.is_none());
+    let queued_for_ticktick = updated
+        .as_ref()
+        .is_some_and(|entry| entry.ended_at.is_some() && entry.sync_status == SyncStatus::Pending);
+
+    sync_tray_from_db(app, state);
+    if was_running || is_still_running {
+        let running = state.db.get_running_timer().ok().flatten();
+        let _ = app.emit(EVENT_TIMER_CHANGED, running);
+    }
+    if updated.is_some() {
+        let _ = app.emit(EVENT_ENTRIES_CHANGED, ());
+    }
+    if queued_for_ticktick {
+        state.ticktick.wake_sync_worker();
+        let _ = app.emit(EVENT_TICKTICK_CHANGED, ());
+    }
+    Ok(updated)
 }
 
 pub(crate) fn open_main_window(
@@ -145,57 +258,6 @@ pub(crate) fn open_main_window(
     Ok(())
 }
 
-pub(crate) fn open_mini_timer_window(app: &AppHandle) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window(MINI_WINDOW_LABEL) {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-        return Ok(());
-    }
-
-    let (always_on_top, theme) = app
-        .try_state::<AppState>()
-        .and_then(|s| s.db.get_settings().ok())
-        .map(|s| (s.mini_timer_always_on_top, s.theme))
-        .unwrap_or((true, AppTheme::Dark));
-
-    WebviewWindowBuilder::new(
-        app,
-        MINI_WINDOW_LABEL,
-        WebviewUrl::App("index.html?window=mini".into()),
-    )
-    .title("tempo mini")
-    .inner_size(360.0, 96.0)
-    .resizable(false)
-    .decorations(false)
-    .background_color(window_bg_for_theme(theme))
-    .theme(Some(tauri_theme_for_app_theme(theme)))
-    .additional_browser_args(WINDOWS_WEBVIEW_ARGS)
-    .always_on_top(always_on_top)
-    .skip_taskbar(true)
-    .build()
-    .map_err(|e| e.to_string())?;
-
-    Ok(())
-}
-
-pub(crate) fn close_mini_timer_window(app: &AppHandle) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window(MINI_WINDOW_LABEL) {
-        window.close().map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
-pub(crate) fn toggle_mini_timer_window(app: &AppHandle) -> Result<bool, String> {
-    if app.get_webview_window(MINI_WINDOW_LABEL).is_some() {
-        close_mini_timer_window(app)?;
-        Ok(false)
-    } else {
-        open_mini_timer_window(app)?;
-        Ok(true)
-    }
-}
-
 pub(crate) fn shutdown_app(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
         state.ticktick.cancel_oauth_login();
@@ -242,36 +304,13 @@ fn start_timer(
     input: StartTimerInput,
 ) -> Result<TimeEntry, String> {
     let entry = state.db.start_timer(input).map_err(|e| e.to_string())?;
-    state.collector.clear_idle_prompt();
-    sync_tray_from_db(&app, &state);
-    let _ = app.emit(EVENT_TIMER_CHANGED, Some(entry.clone()));
-    let _ = app.emit(EVENT_ENTRIES_CHANGED, ());
+    notify_timer_started(&app, &state, &entry);
     Ok(entry)
 }
 
 #[tauri::command]
 fn stop_timer(app: AppHandle, state: State<'_, AppState>) -> Result<Option<TimeEntry>, String> {
-    let mut stopped = state
-        .db
-        .stop_running_timer(None)
-        .map_err(|e| e.to_string())?;
-    let mut auto_enqueued = false;
-    if let Some(entry) = stopped.take() {
-        if let Some(enqueued) = state.ticktick.maybe_auto_enqueue_stopped_entry(&entry) {
-            stopped = Some(enqueued);
-            auto_enqueued = true;
-        } else {
-            stopped = Some(entry);
-        }
-    }
-    state.collector.clear_idle_prompt();
-    sync_tray_from_db(&app, &state);
-    let _ = app.emit(EVENT_TIMER_CHANGED, Option::<TimeEntry>::None);
-    let _ = app.emit(EVENT_ENTRIES_CHANGED, ());
-    if auto_enqueued {
-        let _ = app.emit(EVENT_TICKTICK_CHANGED, ());
-    }
-    Ok(stopped)
+    stop_timer_and_notify(&app, &state)
 }
 
 #[tauri::command]
@@ -315,34 +354,7 @@ fn update_time_entry(
     id: String,
     input: UpdateTimeEntryInput,
 ) -> Result<Option<TimeEntry>, String> {
-    let prev = state.db.get_time_entry(&id).ok().flatten();
-    let was_running = prev.as_ref().is_some_and(|entry| entry.ended_at.is_none());
-
-    let updated = state
-        .db
-        .update_time_entry(&id, input)
-        .map_err(|e| e.to_string())?;
-
-    let is_still_running = updated
-        .as_ref()
-        .is_some_and(|entry| entry.ended_at.is_none());
-    let queued_for_ticktick = updated
-        .as_ref()
-        .is_some_and(|entry| entry.ended_at.is_some() && entry.sync_status == SyncStatus::Pending);
-
-    sync_tray_from_db(&app, &state);
-    if was_running || is_still_running {
-        let running = state.db.get_running_timer().ok().flatten();
-        let _ = app.emit(EVENT_TIMER_CHANGED, running);
-    }
-    if updated.is_some() {
-        let _ = app.emit(EVENT_ENTRIES_CHANGED, ());
-    }
-    if queued_for_ticktick {
-        state.ticktick.wake_sync_worker();
-        let _ = app.emit(EVENT_TICKTICK_CHANGED, ());
-    }
-    Ok(updated)
+    update_time_entry_and_notify(&app, &state, &id, input)
 }
 
 #[tauri::command]
@@ -489,9 +501,6 @@ async fn update_settings(
     if let Some(shortcut_mgr) = app.try_state::<ShortcutManager>() {
         shortcut_mgr.apply(&app, &saved);
     }
-    if let Some(mini) = app.get_webview_window(MINI_WINDOW_LABEL) {
-        let _ = mini.set_always_on_top(saved.mini_timer_always_on_top);
-    }
     apply_window_theme(&app, saved.theme);
     let _ = app.emit(EVENT_SETTINGS_CHANGED, &saved);
     Ok(saved)
@@ -530,47 +539,8 @@ fn submit_presence_heartbeat(state: State<'_, AppState>, payload: PresenceOverri
 }
 
 #[tauri::command]
-async fn open_mini_timer(app: AppHandle) -> Result<(), String> {
-    open_mini_timer_window(&app)
-}
-
-#[tauri::command]
-async fn close_mini_timer(app: AppHandle) -> Result<(), String> {
-    close_mini_timer_window(&app)
-}
-
-#[tauri::command]
-async fn toggle_mini_timer(app: AppHandle) -> Result<bool, String> {
-    toggle_mini_timer_window(&app)
-}
-
-#[tauri::command]
-fn is_mini_timer_open(app: AppHandle) -> bool {
-    app.get_webview_window(MINI_WINDOW_LABEL).is_some()
-}
-
-#[tauri::command]
-async fn set_mini_timer_always_on_top(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    always_on_top: bool,
-) -> Result<bool, String> {
-    let mut settings = state.db.get_settings().map_err(|e| e.to_string())?;
-    settings.mini_timer_always_on_top = always_on_top;
-    let saved = state
-        .db
-        .update_settings(&settings)
-        .map_err(|e| e.to_string())?;
-    if let Some(mini) = app.get_webview_window(MINI_WINDOW_LABEL) {
-        mini.set_always_on_top(saved.mini_timer_always_on_top)
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(saved.mini_timer_always_on_top)
-}
-
-#[tauri::command]
-async fn focus_main_window_cmd(app: AppHandle) -> Result<(), String> {
-    open_main_window(&app, false)
+fn toggle_mini_timer(app: AppHandle) -> bool {
+    mini_timer::toggle(&app)
 }
 
 // =============================================================================
@@ -800,6 +770,8 @@ pub fn run() {
                 idle_detector: create_platform_idle_detector(),
             });
 
+            mini_timer::listen_for_changes(app.handle());
+
             app.manage(ShortcutManager::new());
             let shortcut_app = app.handle().clone();
             let initial_settings = settings.clone();
@@ -810,6 +782,11 @@ pub fn run() {
             });
 
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if matches!(event, WindowEvent::Resized(_)) {
+                sync_webview_memory_target(window);
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_platform_status,
@@ -835,12 +812,7 @@ pub fn run() {
             get_pending_idle_prompt,
             resolve_idle,
             submit_presence_heartbeat,
-            open_mini_timer,
-            close_mini_timer,
             toggle_mini_timer,
-            is_mini_timer_open,
-            set_mini_timer_always_on_top,
-            focus_main_window_cmd,
             get_ticktick_status,
             save_ticktick_oauth_config,
             connect_ticktick_personal_token,

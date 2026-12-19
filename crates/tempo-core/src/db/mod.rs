@@ -17,6 +17,7 @@ use crate::models::{
     SyncStatus, Tag, TickTickProject, TickTickSyncQueueSummary, TickTickTask, TimeEntry,
     UpdateTimeEntryInput,
 };
+use crate::parser::{match_project_by_hint, parse_quick_entry};
 
 pub use migrations::CURRENT_SCHEMA_VERSION;
 
@@ -114,7 +115,8 @@ impl Database {
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA foreign_keys = ON;
-             PRAGMA busy_timeout = 5000;",
+             PRAGMA busy_timeout = 5000;
+             PRAGMA cache_size = -512;",
         )?;
         migrations::run_migrations(&mut conn)?;
         Ok(Self {
@@ -533,6 +535,44 @@ impl Database {
 
         self.get_time_entry(&id)?
             .ok_or_else(|| DbError::NotFound(format!("time_entry {id}")))
+    }
+
+    /// Starts a timer from raw quick-entry text: the `@project` hint resolves against cached open
+    /// TickTick projects, and each `#tag` reuses an existing tag (case-insensitively) or creates a
+    /// local one. Empty descriptions fall back to `(Quick Timer)`.
+    pub fn start_timer_from_quick_entry(&self, input: &str) -> DbResult<TimeEntry> {
+        let parsed = parse_quick_entry(input);
+        let ticktick_project_id = match parsed.project_hint.as_deref() {
+            Some(hint) => {
+                let projects = self.list_ticktick_projects(false)?;
+                match_project_by_hint(hint, &projects).map(|p| p.id.clone())
+            }
+            None => None,
+        };
+
+        let existing_tags = self.list_tags()?;
+        let mut tag_ids = Vec::with_capacity(parsed.tag_names.len());
+        for name in &parsed.tag_names {
+            let key = name.trim().to_lowercase();
+            let id = match existing_tags.iter().find(|t| t.name.to_lowercase() == key) {
+                Some(tag) => tag.id.clone(),
+                None => self.upsert_tag(name, "local", None)?.id,
+            };
+            tag_ids.push(id);
+        }
+
+        let description = parsed.description.trim();
+        self.start_timer(StartTimerInput {
+            description: if description.is_empty() {
+                "(Quick Timer)".to_string()
+            } else {
+                description.to_string()
+            },
+            ticktick_project_id,
+            ticktick_parent_task_id: None,
+            tag_ids,
+            started_at: None,
+        })
     }
 
     pub fn stop_running_timer(&self, ended_at: Option<i64>) -> DbResult<Option<TimeEntry>> {
@@ -2685,5 +2725,44 @@ mod tests {
 
         let reloaded = db.get_time_entry(&entry.id).unwrap().unwrap();
         assert!(reloaded.tag_ids.is_empty());
+    }
+
+    #[test]
+    fn starts_timer_from_quick_entry_resolving_project_and_tags() {
+        let db = Database::open_in_memory().unwrap();
+        db.upsert_ticktick_project(&TickTickProject {
+            id: "proj-work".into(),
+            name: "Work".into(),
+            color: None,
+            sort_order: 0,
+            is_inbox: false,
+            closed: false,
+            synced_at: 0,
+        })
+        .unwrap();
+        let rust_tag = db.upsert_tag("Rust", "ticktick", None).unwrap();
+
+        let entry = db
+            .start_timer_from_quick_entry("Write docs @wor #rust #new-tag")
+            .unwrap();
+        assert_eq!(entry.description, "Write docs");
+        assert_eq!(entry.ticktick_project_id.as_deref(), Some("proj-work"));
+        assert_eq!(entry.tag_ids.len(), 2);
+        assert!(entry.tag_ids.contains(&rust_tag.id));
+        let created = db
+            .list_tags()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.name == "new-tag")
+            .expect("new tag created");
+        assert_eq!(created.source, "local");
+        assert!(entry.tag_ids.contains(&created.id));
+
+        let quick = db.start_timer_from_quick_entry("  @nowhere ").unwrap();
+        assert_eq!(quick.description, "(Quick Timer)");
+        assert_eq!(quick.ticktick_project_id, None);
+        assert!(quick.tag_ids.is_empty());
+        let stopped_first = db.get_time_entry(&entry.id).unwrap().unwrap();
+        assert!(stopped_first.ended_at.is_some());
     }
 }

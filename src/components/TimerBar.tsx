@@ -488,7 +488,7 @@ export function TimerBar({
 
   return (
     <header
-      className={`relative shrink-0 border-b px-6 backdrop-blur-md transition-colors ${
+      className={`relative shrink-0 border-b px-6 transition-colors ${
         runningEntry
           ? "border-rose-500/25 bg-gradient-to-r from-rose-500/[0.08] via-header to-header"
           : "border-line-subtle bg-header/95 focus-within:border-indigo-500/40 focus-within:bg-header-focus"

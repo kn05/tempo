@@ -47,7 +47,7 @@ export function isTauriRuntime(): boolean {
 }
 
 // =============================================================================
-// Browser Preview Fallback (supports `npm run dev` + multi-tab `/?window=mini`)
+// Browser Preview Fallback (supports `npm run dev`)
 // =============================================================================
 
 const PREVIEW_STORAGE_KEY = "tempo_preview_state_v2";
@@ -522,7 +522,6 @@ const previewListeners = {
 };
 
 let previewChannel: BroadcastChannel | null = null;
-let previewMiniPopup: Window | null = null;
 
 function ensurePreviewChannel() {
   if (typeof window === "undefined" || isTauriRuntime() || previewChannel) return;
@@ -1242,83 +1241,14 @@ export async function resolveIdle(input: IdleResolutionInput): Promise<IdleResol
 }
 
 // =============================================================================
-// Mini Timer Multi-Window Controls
+// Mini Timer (native Win32 window owned by the Rust side)
 // =============================================================================
-
-export async function openMiniTimer(): Promise<void> {
-  if (isTauriRuntime()) {
-    await invoke<void>("open_mini_timer");
-    return;
-  }
-  if (typeof window !== "undefined") {
-    previewMiniPopup = window.open(
-      `${window.location.pathname}?window=mini`,
-      "tempo-mini-preview",
-      "width=372,height=112,menubar=no,toolbar=no,location=no,status=no",
-    );
-  }
-}
-
-export async function closeMiniTimer(): Promise<void> {
-  if (isTauriRuntime()) {
-    await invoke<void>("close_mini_timer");
-    return;
-  }
-  if (typeof window !== "undefined") {
-    const isMini = new URLSearchParams(window.location.search).get("window") === "mini";
-    if (isMini) {
-      window.close();
-    } else if (previewMiniPopup && !previewMiniPopup.closed) {
-      previewMiniPopup.close();
-      previewMiniPopup = null;
-    }
-  }
-}
 
 export async function toggleMiniTimer(): Promise<boolean> {
   if (isTauriRuntime()) {
     return invoke<boolean>("toggle_mini_timer");
   }
-  if (previewMiniPopup && !previewMiniPopup.closed) {
-    previewMiniPopup.close();
-    previewMiniPopup = null;
-    return false;
-  }
-  await openMiniTimer();
-  return true;
-}
-
-export async function isMiniTimerOpen(): Promise<boolean> {
-  if (isTauriRuntime()) {
-    return invoke<boolean>("is_mini_timer_open");
-  }
-  return Boolean(previewMiniPopup && !previewMiniPopup.closed);
-}
-
-export async function setMiniTimerAlwaysOnTop(alwaysOnTop: boolean): Promise<boolean> {
-  if (isTauriRuntime()) {
-    return invoke<boolean>("set_mini_timer_always_on_top", { alwaysOnTop });
-  }
-  const state = getPreviewState();
-  savePreviewState({
-    ...state,
-    settings: { ...state.settings, miniTimerAlwaysOnTop: alwaysOnTop },
-  });
-  return alwaysOnTop;
-}
-
-export async function focusMainWindow(): Promise<void> {
-  if (isTauriRuntime()) {
-    await invoke<void>("focus_main_window_cmd");
-    return;
-  }
-  if (typeof window !== "undefined") {
-    if (window.opener && !window.opener.closed) {
-      window.opener.focus();
-    } else {
-      window.location.href = window.location.pathname;
-    }
-  }
+  return false;
 }
 
 // =============================================================================

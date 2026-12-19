@@ -7,7 +7,7 @@ use tauri::{App, AppHandle, Emitter, Manager, Wry};
 use tempo_core::{current_timestamp_ms, format_tray_tooltip, StartTimerInput, TimeEntry};
 
 use crate::{
-    open_main_window, shutdown_app, toggle_mini_timer_window, AppState, EVENT_ENTRIES_CHANGED,
+    mini_timer, open_main_window, shutdown_app, AppState, EVENT_ENTRIES_CHANGED,
     EVENT_FOCUS_QUICK_ENTRY, EVENT_TICKTICK_CHANGED, EVENT_TIMER_CHANGED, MAIN_WINDOW_LABEL,
 };
 
@@ -49,10 +49,7 @@ impl TrayController {
                 "toggle_timer" => toggle_running_timer(app),
                 "show" => focus_main_window(app),
                 "mini_timer" => {
-                    let handle = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        let _ = toggle_mini_timer_window(&handle);
-                    });
+                    mini_timer::toggle(app);
                 }
                 "quit" => shutdown_app(app),
                 _ => {}

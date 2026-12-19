@@ -13,7 +13,7 @@ pub use collector::{
 pub use db::{Database, DbError, DbResult, CURRENT_SCHEMA_VERSION};
 pub use idle::{IdleStateMachine, IdleTrackerState};
 pub use models::*;
-pub use parser::{parse_quick_entry, ParsedQuickEntry};
+pub use parser::{match_project_by_hint, parse_quick_entry, ParsedQuickEntry};
 pub use ticktick::{
     detect_local_time_zone, CredentialManager, KeyringSecretStore, MemorySecretStore,
     OAuthEndpoints, OAuthError, PendingOAuthSession, SecretError, SecretStore, SyncServiceError,
