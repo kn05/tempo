@@ -70,7 +70,8 @@
 5. **Memory budget: no WebView2 while resident**
    * Most of the day tempo sits in the tray, so that state must not keep a WebView2 instance alive: one WebView2 window brings a whole Chromium process set (browser, GPU, renderer and utility processes, typically well over 100 MB), while the Rust process alone needs a small fraction of that.
    * The main window is destroyed on close, not hidden. The mini timer is a native Win32 window ([src-tauri/src/mini_timer.rs](../src-tauri/src/mini_timer.rs), GDI/GDI+), not a WebView. Do not add hidden or background WebView windows.
-   * `WINDOWS_WEBVIEW_ARGS` in `src-tauri/src/lib.rs` and `additionalBrowserArgs` in `tauri.conf.json` must stay identical; they turn off GPU rasterization, the spare renderer and background services. A minimized main window asks WebView2 for its low memory target.
+   * `WINDOWS_WEBVIEW_ARGS` in `src-tauri/src/lib.rs` and `additionalBrowserArgs` in `tauri.conf.json` must stay identical; they turn off GPU rasterization, the spare renderer and background services. A minimized main window hides its WebView2 controller (no painting, animations or full-rate timers) and asks for the low memory target.
+   * Steady-state UI must not cost frames: no infinite CSS animations on elements that stay on screen, and no `backdrop-filter` (both are composited on the CPU without a GPU process, which costs the most on ARM64 laptops). Spinners and pulses that last only while something is loading are fine.
 6. **시크릿 & 로컬 파일**
    * `.env`에 `TICKTICK_TOKEN`이 저장되어 있으며 `.gitignore`에 등록되어 있습니다. **토큰·시크릿 값은 로그·SQLite·문서·응답에 절대 출력/저장하지 않습니다.**
 

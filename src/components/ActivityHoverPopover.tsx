@@ -41,7 +41,7 @@ export function ActivityHoverPopover({
   return (
     <div
       style={{ top: `${clampedTop}px` }}
-      className="shadow-popover pointer-events-none absolute left-[calc(50%+28px)] z-40 ml-2 max-h-[calc(100%-16px)] w-[300px] max-w-[calc(50%-40px)] overflow-hidden rounded-xl border border-line bg-elevated/98 p-3 backdrop-blur-xl"
+      className="shadow-popover pointer-events-none absolute left-[calc(50%+28px)] z-40 ml-2 max-h-[calc(100%-16px)] w-[300px] max-w-[calc(50%-40px)] overflow-hidden rounded-xl border border-line bg-elevated/98 p-3"
     >
       {/* Header */}
       <div

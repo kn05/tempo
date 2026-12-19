@@ -128,7 +128,7 @@ export function ProjectPicker({
               left: popoverLayout.left,
               maxHeight: popoverLayout.maxHeight,
             }}
-            className="shadow-popover fixed z-[70] flex w-64 max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-xl border border-line bg-elevated/98 backdrop-blur-xl"
+            className="shadow-popover fixed z-[70] flex w-64 max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-xl border border-line bg-elevated/98"
           >
             <div className="flex shrink-0 items-center gap-2 border-b border-line-subtle px-3 py-2">
               <Search className="h-3.5 w-3.5 shrink-0 text-fg-faint" />

@@ -734,7 +734,7 @@ export function TimerListView({
                         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                           {isRunning && (
                             <span
-                              className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-rose-500"
+                              className="h-2 w-2 shrink-0 rounded-full bg-rose-500"
                               aria-hidden="true"
                             />
                           )}

@@ -9,7 +9,13 @@ members = [
 default-members = ["crates/tempo-core"]
 
 [workspace.package]
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 license = "MIT"
 authors = ["tempo contributors"]
+
+# Whole-program optimization for shipped builds: cross-crate inlining and dead code removal give
+# a faster, smaller binary (fewer code pages to map) on both x64 and ARM64.
+[profile.release]
+codegen-units = 1
+lto = true

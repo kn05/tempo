@@ -4356,7 +4356,7 @@ dependencies = [
 
 [[package]]
 name = "tempo-app"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -4371,7 +4371,7 @@ dependencies = [
 
 [[package]]
 name = "tempo-core"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "base64 0.22.1",
  "chrono",

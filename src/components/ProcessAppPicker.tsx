@@ -242,7 +242,7 @@ export function ProcessAppPicker({
       </div>
 
       {open && (
-        <div className="shadow-popover absolute left-0 right-0 top-full z-40 mt-1.5 overflow-hidden rounded-xl border border-line bg-elevated/98 backdrop-blur-xl">
+        <div className="shadow-popover absolute left-0 right-0 top-full z-40 mt-1.5 overflow-hidden rounded-xl border border-line bg-elevated/98">
           {/* Search & Rescan Header */}
           <div className="flex items-center gap-2 border-b border-line-subtle px-3 py-2">
             <Search className="h-3.5 w-3.5 shrink-0 text-fg-faint" />

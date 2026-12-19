@@ -812,7 +812,7 @@ export default function App() {
       {idlePrompt && <IdleReturnModal prompt={idlePrompt} onResolve={handleResolveIdle} />}
 
       {toast && (
-        <div className="shadow-popover fixed bottom-5 right-5 z-50 flex max-w-sm items-center gap-2.5 rounded-full border border-line bg-elevated/95 py-2 pl-4 pr-2.5 text-xs font-medium text-fg backdrop-blur-xl">
+        <div className="shadow-popover fixed bottom-5 right-5 z-50 flex max-w-sm items-center gap-2.5 rounded-full border border-line bg-elevated/95 py-2 pl-4 pr-2.5 text-xs font-medium text-fg">
           <span>{toast.message}</span>
           {toast.actionLabel && toast.onAction && (
             <button

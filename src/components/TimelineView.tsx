@@ -1690,7 +1690,7 @@ export function TimelineView({
                   status?.activeWindow &&
                   !matchesAnyProcess(excludedProcesses, status.activeWindow.processName) && (
                     <div className="flex items-center gap-2 border-t border-line-subtle pt-3">
-                      <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-500 dark:bg-emerald-400" />
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500 dark:bg-emerald-400" />
                       <AppBadgeIcon processName={status.activeWindow.processName} size="xs" />
                       <span className="truncate font-mono text-[11px] text-fg-secondary">
                         {cleanProcessLabel(status.activeWindow.processName)}

@@ -113,9 +113,17 @@ export function TimerBar({
 
   useEffect(() => {
     if (!runningEntry) return;
-    setNowMs(Date.now());
-    const id = window.setInterval(() => setNowMs(Date.now()), 500);
-    return () => window.clearInterval(id);
+    const { startedAt } = runningEntry;
+    let id = 0;
+    // Re-render once per displayed second, just after it rolls over, instead of polling.
+    const tick = () => {
+      const now = Date.now();
+      setNowMs(now);
+      const phase = (((now - startedAt) % 1000) + 1000) % 1000;
+      id = window.setTimeout(tick, 1000 - phase + 5);
+    };
+    tick();
+    return () => window.clearTimeout(id);
   }, [runningEntry]);
 
   // Dismiss autocomplete when clicking outside.
@@ -505,7 +513,7 @@ export function TimerBar({
           <div className="flex items-center gap-2.5">
             {runningEntry && (
               <span
-                className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.9)]"
+                className="h-2 w-2 shrink-0 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.9)]"
                 aria-hidden="true"
               />
             )}
@@ -541,7 +549,7 @@ export function TimerBar({
           </div>
 
           {dropdownOpen && suggestions.length > 0 && (
-            <div className="shadow-popover absolute left-0 right-0 top-full z-40 mt-2 max-h-80 overflow-y-auto rounded-xl border border-line bg-elevated/98 p-1.5 backdrop-blur-xl">
+            <div className="shadow-popover absolute left-0 right-0 top-full z-40 mt-2 max-h-80 overflow-y-auto rounded-xl border border-line bg-elevated/98 p-1.5">
               {activeToken?.trigger === "@" && (
                 <div className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-fg-muted">
                   프로젝트

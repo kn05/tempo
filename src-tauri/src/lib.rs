@@ -2,6 +2,7 @@ mod mini_timer;
 mod shortcuts;
 mod tray;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -68,35 +69,39 @@ fn apply_window_theme(app: &AppHandle, theme: AppTheme) {
     }
 }
 
-/// Asks WebView2 to trim the renderer's caches and heaps while the main window is minimized,
-/// and restores the normal target when it comes back.
-#[cfg(windows)]
-fn sync_webview_memory_target(window: &tauri::Window) {
-    use std::sync::atomic::{AtomicBool, Ordering};
+/// Whether the main window's WebView2 was last put to rest. Cleared when the window is destroyed,
+/// so a recreated window starts from the awake state WebView2 creates it in.
+static WEBVIEW_RESTING: AtomicBool = AtomicBool::new(false);
 
+/// Puts the main window's WebView2 to rest while the window is minimized and wakes it on restore.
+///
+/// wry resizes the controller on `WM_SIZE` but never hides it, so a minimized page would keep
+/// painting, running CSS animations and firing timers at full rate. Hiding the controller lets
+/// Chromium stop rendering and throttle timers, and the low memory target trims caches and heaps.
+#[cfg(windows)]
+fn sync_webview_to_minimized_state(window: &tauri::Window) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
     };
     use windows::core::Interface;
 
-    static LOW_TARGET: AtomicBool = AtomicBool::new(false);
-
-    let low = window.is_minimized().unwrap_or(false);
-    if LOW_TARGET.swap(low, Ordering::Relaxed) == low {
+    let minimized = window.is_minimized().unwrap_or(false);
+    if WEBVIEW_RESTING.swap(minimized, Ordering::Relaxed) == minimized {
         return;
     }
     let Some(webview) = window.app_handle().get_webview_window(window.label()) else {
         return;
     };
-    let level = if low {
+    let level = if minimized {
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
     } else {
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
     };
     let _ = webview.with_webview(move |platform| unsafe {
-        if let Ok(core) = platform
-            .controller()
+        let controller = platform.controller();
+        let _ = controller.SetIsVisible(!minimized);
+        if let Ok(core) = controller
             .CoreWebView2()
             .and_then(|core| core.cast::<ICoreWebView2_19>())
         {
@@ -106,7 +111,7 @@ fn sync_webview_memory_target(window: &tauri::Window) {
 }
 
 #[cfg(not(windows))]
-fn sync_webview_memory_target(_window: &tauri::Window) {}
+fn sync_webview_to_minimized_state(_window: &tauri::Window) {}
 
 pub(crate) struct AppState {
     pub db: Arc<Database>,
@@ -783,10 +788,10 @@ pub fn run() {
 
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if matches!(event, WindowEvent::Resized(_)) {
-                sync_webview_memory_target(window);
-            }
+        .on_window_event(|window, event| match event {
+            WindowEvent::Resized(_) => sync_webview_to_minimized_state(window),
+            WindowEvent::Destroyed => WEBVIEW_RESTING.store(false, Ordering::Relaxed),
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             get_platform_status,

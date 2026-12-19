@@ -35,7 +35,7 @@ export function IdleReturnModal({ prompt, onResolve }: IdleReturnModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={{ backgroundColor: "var(--backdrop)" }}
     >
       <div className="shadow-modal w-full max-w-md overflow-hidden rounded-2xl border border-line bg-elevated">
